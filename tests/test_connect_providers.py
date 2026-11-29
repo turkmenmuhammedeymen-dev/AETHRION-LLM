@@ -138,7 +138,7 @@ class ProviderAdapterTests(unittest.TestCase):
                 provider="gmail", operation=Operation.READ, action="list_messages",
                 resource_scope="mailbox:read", payload={}, idempotency_key="right-scope",
             ))
-            self.assertEqual(result.data, {"messages": []})
+            self.assertEqual(result.data, {"messages": [], "result_size_estimate": 0})
 
 
     def test_runtime_registers_all_four_official_provider_adapters(self):
