@@ -111,7 +111,8 @@ class ConnectService:
         if not isinstance(principal, ConnectorPrincipal):
             raise TypeError("A trusted ConnectorPrincipal is required.")
         return self.store.consume_rate_limit(
-            principal.user_id, provider, bucket_key, limit=limit, window_seconds=window_seconds
+            principal.user_id, provider, f"{principal.actor_id}:{bucket_key}",
+            limit=limit, window_seconds=window_seconds
         )
 
     def execute(self, principal: ConnectorPrincipal, request: ConnectorRequest) -> ConnectorResult:
