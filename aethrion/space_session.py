@@ -186,7 +186,10 @@ def run_session(model: str, steps: int, *, root: str | Path = ".", api: Any = No
     )
     stdout = str(getattr(result, "stdout", "") or "")
     stderr = str(getattr(result, "stderr", "") or "")
-    diagnostics = "\n".join(part for part in (stdout, stderr) if part.strip())
+    diagnostics = (
+        "STDOUT:\\n" + stdout[-6000:] + "\\nSTDERR:\\n" + stderr[-6000:]
+        if stdout or stderr else "Trainer produced no stdout or stderr."
+    )
     return {
         "model": model,
         "steps": steps,
