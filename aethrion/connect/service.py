@@ -63,7 +63,7 @@ class ConnectService:
         self.store.put_credential(principal.user_id, provider, "oauth", credential)
         self.store.record_audit(
             str(uuid.uuid4()), principal.user_id, provider, "modify", "connect_account",
-            "success", {"credential_stored": True},
+            "success", {"credential_stored": True, "actor_id": principal.actor_id},
         )
 
     def disconnect(self, principal: ConnectorPrincipal, provider: str) -> bool:
@@ -73,7 +73,7 @@ class ConnectService:
         revoked_grants = self.store.revoke_provider_grants(principal.user_id, provider)
         self.store.record_audit(
             str(uuid.uuid4()), principal.user_id, provider, "modify", "disconnect_account",
-            "success", {"credential_removed": removed, "grants_revoked": revoked_grants},
+            "success", {"credential_removed": removed, "grants_revoked": revoked_grants, "actor_id": principal.actor_id},
         )
         return removed
 
@@ -123,7 +123,7 @@ class ConnectService:
         ):
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
-                request.action, "denied", {"reason": "missing_exact_permission"},
+                request.action, "denied", {"reason": "missing_exact_permission", "actor_id": principal.actor_id},
             )
             raise ConnectorPermissionDenied("The user has not granted this exact connector operation and scope.")
         adapter = self.registry.resolve(request.provider)
@@ -131,7 +131,7 @@ class ConnectService:
         if credential is None:
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
-                request.action, "unavailable", {"reason": "credential_missing"},
+                request.action, "unavailable", {"reason": "credential_missing", "actor_id": principal.actor_id},
             )
             raise ConnectorCredentialMissing("The provider account is not connected.")
         expires_at = credential.get("expires_at")
@@ -204,7 +204,7 @@ class ConnectService:
             )
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
-                request.action, "success", {"result_keys": sorted(result)[:30]},
+                request.action, "success", {"result_keys": sorted(result)[:30], "actor_id": principal.actor_id},
             )
             return ConnectorResult(request.provider, request.action, request.operation, result, request_id)
         except Exception as exc:
@@ -213,6 +213,6 @@ class ConnectService:
             )
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
-                request.action, "failed", {"error_type": type(exc).__name__},
+                request.action, "failed", {"error_type": type(exc).__name__, "actor_id": principal.actor_id},
             )
             raise
