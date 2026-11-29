@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 from email.message import EmailMessage
+from email.utils import parseaddr
 import json
 import re
 import secrets
@@ -35,9 +36,10 @@ def _identifier(value: Any, name: str) -> str:
 
 def _address(value: Any, name: str) -> str:
     value = _text(value, name, maximum=320)
-    if not _EMAIL.fullmatch(value):
+    address = parseaddr(value)[1]
+    if not _EMAIL.fullmatch(address) or "\\r" in value or "\\n" in value:
         raise ConnectorError(f"Invalid {name}.")
-    return value
+    return address
 
 
 def _expect(operation: Operation, expected: Operation, action: str) -> None:
