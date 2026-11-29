@@ -1,11 +1,17 @@
 """Runtime-level smoke tests for the Hugging Face Gradio Space (no provider secrets)."""
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 import sys
+
+# Construct the authenticated UI in smoke tests so CONNECT/EMAIL_AGENT tabs
+# are verified without using real credentials or contacting a provider.
+os.environ.setdefault("AETHRION_SPACE_USERNAME", "aethrion-smoke-user")
+os.environ.setdefault("AETHRION_SPACE_PASSWORD", "smoke-only-password")
 
 # Mirror the deployment job: the root package is the source of truth, while
 # hf_space/aethrion may be a stale checked-in snapshot. Stage the exact package
@@ -23,6 +29,10 @@ import app as space
 
 
 assert isinstance(space.demo, gr.Blocks), "Gradio Blocks did not initialize"
+assert space.SPACE_AUTH_ENABLED, "Authenticated smoke UI was not enabled"
+ui_config = space.demo.get_config_file()
+ui_text = str(ui_config)
+assert "CONNECT" in ui_text and "EMAIL_AGENT" in ui_text, "CONNECT and EMAIL_AGENT tabs were not constructed"
 status = space.status()
 assert "Native model release status" in status
 assert "External model/API providers" in status and "DISABLED" in status
