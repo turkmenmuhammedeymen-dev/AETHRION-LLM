@@ -13,6 +13,33 @@ from .registry import ConnectorRegistry
 from .store import ConnectStore
 
 
+ACTION_SCOPES = {
+    ("gmail", "list_messages"): ("read", "mailbox:read"),
+    ("gmail", "get_message"): ("read", "mailbox:read"),
+    ("gmail", "create_draft"): ("draft", "mailbox:draft"),
+    ("gmail", "send_message"): ("send", "mailbox:send"),
+    ("gmail", "reply_to_thread"): ("send", "mailbox:send"),
+    ("gmail", "modify_labels"): ("modify", "mailbox:modify"),
+    ("gmail", "delete_message"): ("delete", "mailbox:delete"),
+    ("outlook", "list_messages"): ("read", "mailbox:read"),
+    ("outlook", "get_message"): ("read", "mailbox:read"),
+    ("outlook", "create_draft"): ("draft", "mailbox:draft"),
+    ("outlook", "send_message"): ("send", "mailbox:send"),
+    ("outlook", "reply_to_thread"): ("send", "mailbox:send"),
+    ("outlook", "modify_message"): ("modify", "mailbox:modify"),
+    ("outlook", "delete_message"): ("delete", "mailbox:delete"),
+    ("google_calendar", "list_events"): ("read", "calendar:read"),
+    ("google_calendar", "create_event"): ("modify", "calendar:modify"),
+    ("google_calendar", "update_event"): ("modify", "calendar:modify"),
+    ("google_calendar", "delete_event"): ("delete", "calendar:delete"),
+    ("google_drive", "list_files"): ("read", "drive:read"),
+    ("google_drive", "get_file"): ("read", "drive:read"),
+    ("google_drive", "create_folder"): ("modify", "drive:modify"),
+    ("google_drive", "update_file_metadata"): ("modify", "drive:modify"),
+    ("google_drive", "delete_file"): ("delete", "drive:delete"),
+}
+
+
 class ConnectService:
     """Shared tool execution service; callers must pass a trusted authenticated principal."""
 
@@ -53,18 +80,18 @@ class ConnectService:
     def grant(self, principal: ConnectorPrincipal, provider: str, operation: str, resource_scope: str) -> None:
         if not isinstance(principal, ConnectorPrincipal):
             raise TypeError("A trusted ConnectorPrincipal is required.")
-        self.store.grant(principal.user_id, provider, operation, resource_scope)
+        self.store.grant(principal.user_id, provider, operation, resource_scope, principal.actor_id)
 
     def revoke(self, principal: ConnectorPrincipal, provider: str, operation: str, resource_scope: str) -> bool:
         if not isinstance(principal, ConnectorPrincipal):
             raise TypeError("A trusted ConnectorPrincipal is required.")
-        return self.store.revoke(principal.user_id, provider, operation, resource_scope)
+        return self.store.revoke(principal.user_id, provider, operation, resource_scope, principal.actor_id)
 
     def has_permission(self, principal: ConnectorPrincipal, provider: str, operation: Operation, resource_scope: str) -> bool:
         if not isinstance(principal, ConnectorPrincipal) or not isinstance(operation, Operation):
             raise TypeError("A trusted principal and typed Operation are required.")
         return self.store.has_grant(
-            principal.user_id, provider, operation.value, resource_scope
+            principal.user_id, provider, operation.value, resource_scope, principal.actor_id
         )
 
     def consume_rate_limit(
@@ -83,8 +110,15 @@ class ConnectService:
         if not isinstance(request, ConnectorRequest):
             raise TypeError("A typed ConnectorRequest is required.")
         request_id = str(uuid.uuid4())
+        required = ACTION_SCOPES.get((request.provider, request.action))
+        if required is None or required != (request.operation.value, request.resource_scope):
+            self.store.record_audit(
+                request_id, principal.user_id, request.provider, request.operation.value,
+                request.action, "denied", {"reason": "invalid_action_scope_pair", "actor_id": principal.actor_id},
+            )
+            raise ConnectorPermissionDenied("Connector action, operation and resource scope do not match the allowlist.")
         if not self.store.has_grant(
-            principal.user_id, request.provider, request.operation.value, request.resource_scope
+            principal.user_id, request.provider, request.operation.value, request.resource_scope, principal.actor_id
         ):
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
