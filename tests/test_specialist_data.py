@@ -146,7 +146,7 @@ class SpecialistDataApprovalTests(unittest.TestCase):
             root = Path(directory)
             manifest, payload = self._fixture(root, approved=True)
             source = root / "source.jsonl"
-            source.write_text("not-json\\n", encoding="utf-8")
+            source.write_text("not-json\n", encoding="utf-8")
             payload["sources"][0]["source_path"] = source.name
             payload["sources"][0]["sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
             manifest.write_text(json.dumps(payload), encoding="utf-8")
