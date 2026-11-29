@@ -45,8 +45,12 @@ class GmailAdapter:
         credential = self.store.get_credential(user_id, self.provider_id, "oauth")
         if not credential or not credential.get("access_token"):
             raise ConnectorCredentialMissing("Gmail account is not connected.")
-        expires_at = credential.get("expires_at", 0)
-        if isinstance(expires_at, (int, float)) and expires_at <= time.time() + 60:
+        expires_at = credential.get("expires_at")
+        if (
+            isinstance(expires_at, (int, float))
+            and not isinstance(expires_at, bool)
+            and expires_at <= time.time() + 60
+        ):
             try:
                 self.oauth.refresh(ConnectorPrincipal(user_id), self.provider_id)
             except OAuthError as exc:
