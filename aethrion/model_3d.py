@@ -127,6 +127,8 @@ def normalize_point_cloud(points: torch.Tensor, *, radius_quantile: float = 0.95
     # Compute robust statistics in float32 so mixed-precision inference does not
     # depend on low-precision quantile support or overflow.
     work = points.float()
+    if not torch.isfinite(work).all():
+        raise ValueError("point cloud coordinates exceed the supported float32 range.")
     point_dim = -2
     center = work.median(dim=point_dim, keepdim=True).values
     centered = work - center
