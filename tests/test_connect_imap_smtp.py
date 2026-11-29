@@ -82,8 +82,9 @@ class IMAPSMTPTests(unittest.TestCase):
             payload={"message_id": "7"}, credential=self.credential, user_id="user-1",
         )
         self.assertTrue(result["delete_marked"])
-        self.assertFalse(result["deleted"])
-        self.assertFalse(any(call[0] == "expunge" for call in imap.calls))
+        self.assertTrue(result["deleted"])
+        expunge_calls = [call for call in imap.calls if call[0] == "uid" and call[1] == "expunge"]
+        self.assertEqual(expunge_calls, [("uid", "expunge", "7")])
 
     def test_smtp_send_uses_validated_message_and_never_returns_password(self):
         smtp = FakeSMTP()
