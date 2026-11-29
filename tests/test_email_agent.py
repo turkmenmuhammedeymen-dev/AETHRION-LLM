@@ -170,6 +170,20 @@ class EmailAgentTests(unittest.TestCase):
         self.assertEqual(result.status, "review_required")
         self.assertEqual(len(self.adapter.calls), 0)
 
+    def test_inbound_replies_are_rate_limited_per_sender(self):
+        self.connect.grant(self.principal, "gmail", "send", "mailbox:send")
+        statuses = []
+        for index in range(6):
+            message = EmailMessage(
+                message_id=f"rate-{index}", thread_id=f"rate-thread-{index}",
+                from_address="same-sender@example.org", to_address="contact@emsyllis.tech",
+                subject="Question", body="Tell me about the project.",
+            )
+            statuses.append(self.agent.process(message).status)
+        self.assertEqual(statuses[:5], ["sent"] * 5)
+        self.assertEqual(statuses[5], "rate_limited")
+        self.assertEqual(len(self.adapter.calls), 5)
+
     def test_generated_payment_commitment_is_blocked(self):
         agent = EmailAgent(
             connect=self.connect, principal=self.principal,
