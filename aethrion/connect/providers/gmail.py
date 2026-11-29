@@ -105,9 +105,10 @@ class GmailAdapter:
         return value
 
     @staticmethod
-    def _decode_body(payload: Mapping[str, Any], *, budget: int = 3000) -> tuple[str, bool]:
+    def _decode_body(payload: Mapping[str, Any], *, budget: int = 3000) -> tuple[str, bool, bool]:
         chunks: list[str] = []
         has_attachments = False
+        body_truncated = False
 
         def visit(part: Mapping[str, Any]) -> None:
             nonlocal has_attachments
@@ -117,6 +118,9 @@ class GmailAdapter:
             body = part.get("body")
             mime = str(part.get("mimeType", "")).lower()
             if isinstance(body, Mapping) and isinstance(body.get("data"), str) and mime == "text/plain":
+                if len(body["data"]) > 40_000:
+                    body_truncated = True
+                    return
                 try:
                     raw = base64.urlsafe_b64decode(body["data"] + "=" * (-len(body["data"]) % 4))
                     text = raw.decode("utf-8", errors="replace")
@@ -132,7 +136,7 @@ class GmailAdapter:
 
         visit(payload)
         body_text = "\n".join(chunks).strip()
-        return body_text[:budget], has_attachments
+        return body_text[:budget], has_attachments, body_truncated
 
     def _thread(self, user_id: str, thread_id: str) -> dict[str, Any]:
         thread_id = self._id(thread_id, "thread ID")
@@ -151,7 +155,7 @@ class GmailAdapter:
                 for header in raw_headers[:100]:
                     if isinstance(header, Mapping) and isinstance(header.get("name"), str):
                         headers[header["name"].lower()] = str(header.get("value", ""))[:2000]
-            body_text, has_attachments = self._decode_body(payload if isinstance(payload, Mapping) else {})
+            body_text, has_attachments, body_truncated = self._decode_body(payload if isinstance(payload, Mapping) else {})
             parsed.append({
                 "message_id": str(message.get("id", ""))[:200],
                 "thread_id": thread_id,
@@ -169,6 +173,7 @@ class GmailAdapter:
                 },
                 "body_text": body_text,
                 "has_attachments": has_attachments,
+                "body_truncated": body_truncated,
             })
         return {"thread_id": thread_id, "messages": parsed, "truncated": len(messages) > len(parsed)}
 
