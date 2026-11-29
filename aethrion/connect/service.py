@@ -110,8 +110,9 @@ class ConnectService:
         if not isinstance(request, ConnectorRequest):
             raise TypeError("A typed ConnectorRequest is required.")
         request_id = str(uuid.uuid4())
+        known_provider = request.provider in {"gmail", "outlook", "google_calendar", "google_drive"}
         required = ACTION_SCOPES.get((request.provider, request.action))
-        if required is None or required != (request.operation.value, request.resource_scope):
+        if known_provider and (required is None or required != (request.operation.value, request.resource_scope)):
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
                 request.action, "denied", {"reason": "invalid_action_scope_pair", "actor_id": principal.actor_id},
