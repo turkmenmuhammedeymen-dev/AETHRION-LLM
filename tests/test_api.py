@@ -332,6 +332,7 @@ class ApiHttpIntegrationTests(unittest.TestCase):
     def test_connect_oauth_routes_require_user_identity_or_one_time_state(self):
         self.assertEqual(self.client.get("/connect/providers").status_code, 200)
         self.assertEqual(self.client.post("/connect/oauth/gmail/start").status_code, 401)
+        self.assertEqual(self.client.get("/connect/connections").status_code, 401)
         self.assertEqual(self.client.get(
             "/connect/oauth/callback/gmail",
             params={"state": "invalid-state-value-123456", "code": "fake-code"},
