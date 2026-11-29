@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import base64
 import hmac
+import json
 import tempfile
 import math
 from pathlib import Path
@@ -535,7 +536,7 @@ def connect_issue_user_token(
     except Exception as exc:
         raise HTTPException(status_code=503, detail="CONNECT identity storage is unavailable.") from exc
     return Response(
-        content=__import__("json").dumps({
+        content=json.dumps({
             "token_id": token_id,
             "token": token,
             "warning": "This token is shown once. Store it in a password manager; it cannot be retrieved later.",
