@@ -6,7 +6,7 @@ from aethrion.vision_model import AETHRIONVision, VisionConfig
 from aethrion.image_model import AETHRIONImageGenerator, ImageModelConfig
 from aethrion.asr_model import AETHRIONASR, ASRConfig
 from aethrion.tts_model import AETHRIONTTS, AETHRIONVocoder, TTSConfig
-from aethrion.model_3d import AETHRION3D, Model3DConfig, point_cloud_to_obj
+from aethrion.model_3d import AETHRION3D, Model3DConfig, normalize_point_cloud, point_cloud_to_obj
 from aethrion.research_model import AETHRIONResearch, ResearchConfig
 from aethrion.document_model import AETHRIONDocument, DocumentConfig
 from aethrion.safety_model import AETHRIONSafe, SafetyConfig
@@ -104,6 +104,30 @@ class SpecialistModelTests(unittest.TestCase):
         obj = point_cloud_to_obj(points[0])
         self.assertTrue(obj.startswith("# AETHRION point cloud"))
         self.assertEqual(sum(line.startswith("v ") for line in obj.splitlines()), 32)
+
+
+    def test_3d_generation_is_centered_and_bounded_with_outlier_resistance(self):
+        points = torch.randn(2, 64, 3)
+        points[0, 0] = torch.tensor([1000.0, -800.0, 500.0])
+        normalized = normalize_point_cloud(points)
+        self.assertEqual(tuple(normalized.shape), tuple(points.shape))
+        self.assertTrue(torch.isfinite(normalized).all().item())
+        self.assertLessEqual(float(torch.linalg.vector_norm(normalized, dim=-1).max()), 1.00001)
+        self.assertLess(float(torch.linalg.vector_norm(normalized[0, 0])), 1.00001)
+        model = AETHRION3D(Model3DConfig(
+            vocab_size=300, width=32, points=32, layers=1, heads=4, diffusion_steps=20
+        ))
+        ids = torch.randint(0, 300, (1, 6))
+        generated = model.generate(ids, inference_steps=3)
+        self.assertLessEqual(float(torch.linalg.vector_norm(generated, dim=-1).max()), 1.00001)
+
+    def test_3d_normalizer_rejects_nonfinite_and_invalid_shapes(self):
+        with self.assertRaises(ValueError):
+            normalize_point_cloud(torch.zeros(3, 4))
+        with self.assertRaises(ValueError):
+            normalize_point_cloud(torch.tensor([[float("nan"), 0.0, 0.0]]))
+        with self.assertRaises(ValueError):
+            normalize_point_cloud(torch.zeros(4, 3), radius_quantile=0.2)
 
     def test_research_model_dual_encoder_loss_and_retrieval(self):
         model = AETHRIONResearch(ResearchConfig(
