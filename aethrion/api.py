@@ -186,6 +186,10 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
             or runtime.registry.status(Capability.ASR.value) != "ready"
         ):
             continue
+        if capability == Capability.VOCODER and (
+            runtime.registry.status(Capability.ASR.value) != "ready"
+        ):
+            continue
         if capability == Capability.RESEARCH:
             try:
                 runtime.validate_research_index()
@@ -213,6 +217,8 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
                     if not isinstance(spoken_text, str) or not spoken_text.strip():
                         raise CapabilityUnavailable("Generated speech could not be transcribed for safety review.")
                     _require_safety_allow_chunks(runtime, spoken_text)
+                    if selected == Capability.VOCODER.value and isinstance(result, dict):
+                        result["transcript_for_safety"] = spoken_text
                 except Exception:
                     if isinstance(audio_path, str):
                         Path(audio_path).unlink(missing_ok=True)
