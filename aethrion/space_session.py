@@ -158,7 +158,11 @@ def run_session(model: str, steps: int, *, root: str | Path = ".", api: Any = No
                     "released": False,
                     "progress": {"status": "stale_checkpoint_incompatible_not_released", "step": None, "complete": False},
                     "note": "The stored checkpoint was trained on a different dataset/config and cannot be resumed.",
-                    "trainer_tail": (str(getattr(result, "stderr", "")) or str(getattr(result, "stdout", "")))[-1500:]}
+                    "trainer_exit_code": int(getattr(result, "returncode", 1)),
+                    "trainer_tail": (
+                        "STDOUT:\\n" + str(getattr(result, "stdout", "") or "")[-6000:]
+                        + "\\nSTDERR:\\n" + str(getattr(result, "stderr", "") or "")[-6000:]
+                    )}
         stale_replaced = quarantine_stale_checkpoint(directory, model)
         result = run(cmd[:], cwd=str(repo_root), capture_output=True, text=True, timeout=timeout)
     ok = getattr(result, "returncode", 1) == 0
@@ -188,5 +192,5 @@ def run_session(model: str, steps: int, *, root: str | Path = ".", api: Any = No
         "released": False,
         "progress": progress,
         "note": "A session is not a release; evaluation and human approval are still required.",
-        "trainer_tail": diagnostics[-1500:] if diagnostics else "Trainer produced no stdout or stderr.",
+        "trainer_tail": diagnostics,
     }
