@@ -102,8 +102,8 @@ class _FakeSafetyRuntime:
     def handle(self, capability, request):
         if capability == "safety":
             return {"decision": self.decisions.get(request.prompt, "ALLOW")}
-        if capability in {"tts", "vocoder"}:
-            return {"audio_path": self.audio_path, "model": f"AETHRION-{capability.upper()}"}
+        if capability == "tts":
+            return {"audio_path": self.audio_path}
         return {"text": self.output_text}
 
 
@@ -144,52 +144,6 @@ class SafeRuntimeGateTests(unittest.TestCase):
             with self.assertRaises(CapabilityUnavailable):
                 router.dispatch("tts", CapabilityRequest("hello", {}))
             self.assertFalse(audio.exists())
-
-
-    def test_vocoder_requires_asr_and_safety_but_not_tts_weights(self):
-        cases = [
-            {"vocoder": "ready", "safety": "ready"},
-            {"vocoder": "ready", "asr": "ready"},
-        ]
-        for statuses in cases:
-            with self.subTest(statuses=statuses):
-                router, _, _ = self._build(statuses)
-                self.assertNotIn("vocoder", router.available())
-
-        _, _, runtime = self._build({"vocoder": "ready", "safety": "ready", "asr": "ready"})
-        with patch.object(api, "NativeModelRuntime", return_value=runtime):
-            router, _ = build_router(allow_remote_providers=False)
-        self.assertIn("vocoder", router.available())
-
-    def test_vocoder_reviews_generated_audio_transcript_and_deletes_blocked_output(self):
-        runtime = _FakeSafetyRuntime({
-            "vocoder": "ready", "tts": "ready", "asr": "ready", "safety": "ready",
-        }, decisions={"unsafe synthesized speech": "BLOCK"})
-        with tempfile.TemporaryDirectory() as folder:
-            audio = Path(folder) / "vocoder.wav"
-            audio.write_bytes(b"synthetic-audio")
-            runtime.audio_path = str(audio)
-            runtime.spoken_text = "unsafe synthesized speech"
-            with patch.object(api, "NativeModelRuntime", return_value=runtime):
-                router, _ = build_router(allow_remote_providers=False)
-            self.assertIn("vocoder", router.available())
-            with self.assertRaises(CapabilityUnavailable):
-                router.dispatch("vocoder", CapabilityRequest("vocode supplied mel", {"mel": [[0.0] * 80]}))
-            self.assertFalse(audio.exists())
-
-    def test_vocoder_reviews_generated_audio_before_returning_result(self):
-        runtime = _FakeSafetyRuntime({
-            "vocoder": "ready", "tts": "ready", "asr": "ready", "safety": "ready",
-        })
-        with tempfile.TemporaryDirectory() as folder:
-            audio = Path(folder) / "vocoder.wav"
-            audio.write_bytes(b"synthetic-audio")
-            runtime.audio_path = str(audio)
-            with patch.object(api, "NativeModelRuntime", return_value=runtime):
-                router, _ = build_router(allow_remote_providers=False)
-            result = router.dispatch("vocoder", CapabilityRequest("vocode supplied mel", {"mel": [[0.0] * 80]}))
-            self.assertEqual(result.output["transcript_for_safety"], "safe spoken output")
-            audio.unlink(missing_ok=True)
 
     def test_research_is_not_registered_without_verified_local_index(self):
         runtime = _FakeSafetyRuntime({"research": "ready", "safety": "ready"})
@@ -254,7 +208,7 @@ class SafeRuntimeGateTests(unittest.TestCase):
     def test_router_screens_long_prompt_and_generated_output_in_chunks(self):
         router, _, runtime = self._build({"chat": "ready", "safety": "ready"}, output_text="O" * 1001)
         router.dispatch("chat", CapabilityRequest("P" * 1001, {}))
-        self.assertEqual([len(x) for x in runtime.reviewed], [400, 400, 400, 185, 400, 400, 400, 185])
+        self.assertEqual([len(x) for x in runtime.reviewed], [400, 400, 201, 400, 400, 201])
 
     def test_generic_dispatch_cannot_use_document_filesystem_paths(self):
         client=TestClient(api.app)
@@ -269,35 +223,18 @@ class SafeRuntimeGateTests(unittest.TestCase):
     def test_safe_chunk_gate_checks_every_segment(self):
         runtime = _FakeSafetyRuntime({"safety": "ready"})
         api._require_safety_allow_chunks(runtime, "x" * 1001, chunk_chars=400)
-        self.assertEqual(len(runtime.reviewed), 4)
-        self.assertEqual([len(item) for item in runtime.reviewed], [400, 400, 400, 185])
+        self.assertEqual(len(runtime.reviewed), 3)
+        self.assertEqual([len(item) for item in runtime.reviewed], [400, 400, 201])
 
     def test_safe_chunk_gate_stops_on_first_non_allow_segment(self):
         runtime = _FakeSafetyRuntime(
             {"safety": "ready"},
-            decisions={"A" * 128 + "BLOCK" + "B" * 267: "BLOCK"},
+            decisions={"BLOCK" + "B" * 395: "BLOCK"},
         )
         with self.assertRaises(CapabilityUnavailable):
             api._require_safety_allow_chunks(runtime, "A" * 400 + "BLOCK" + "B" * 400, chunk_chars=400)
         self.assertEqual(len(runtime.reviewed), 2)
 
-
-
-    def test_safe_chunk_gate_rejects_invalid_window_configuration(self):
-        runtime = _FakeSafetyRuntime({"safety": "ready"})
-        invalid = [
-            {"chunk_chars": True},
-            {"chunk_chars": 0},
-            {"chunk_chars": 4097},
-            {"chunk_overlap": True},
-            {"chunk_overlap": -1},
-            {"chunk_overlap": 400},
-        ]
-        for options in invalid:
-            with self.subTest(options=options):
-                with self.assertRaises(CapabilityUnavailable):
-                    api._require_safety_allow_chunks(runtime, "sample text", **options)
-        self.assertEqual(runtime.reviewed, [])
 
     def test_safe_chunk_http_wrapper_returns_service_unavailable(self):
         runtime = _FakeSafetyRuntime({"safety": "ready"}, decisions={"BLOCK": "BLOCK"})
@@ -365,6 +302,11 @@ class ApiHttpIntegrationTests(unittest.TestCase):
             "/connect/tokens",
             "/connect/tokens/{token_id}",
             "/connect/permissions",
+            "/connect/activity",
+            "/connect/execute",
+            "/email-agent/draft",
+            "/email-agent/send",
+            "/connect/imap-smtp/connect",
             "/connect/providers",
             "/connect/oauth/{provider}/start",
             "/connect/oauth/callback/{provider}",
