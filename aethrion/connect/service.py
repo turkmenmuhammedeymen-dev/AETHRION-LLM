@@ -6,7 +6,7 @@ from typing import Any
 
 from .contracts import (
     ConnectorAlreadyProcessing, ConnectorCredentialMissing, ConnectorError,
-    ConnectorPermissionDenied, ConnectorPrincipal, ConnectorRequest, ConnectorResult,
+    ConnectorPermissionDenied, ConnectorPrincipal, ConnectorRequest, ConnectorResult, Operation,
 )
 from .registry import ConnectorRegistry
 from .store import ConnectStore
