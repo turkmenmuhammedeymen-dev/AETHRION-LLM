@@ -125,6 +125,27 @@ class ConnectOAuthTests(unittest.TestCase):
         result = manager.complete(self.principal, "outlook", state=state, code="code")
         self.assertTrue(result["connected"])
 
+
+    def test_browser_callback_consumes_state_once_and_keeps_user_binding(self):
+        client = FakeHttpClient(self.token_payload())
+        manager = OAuthManager(self.store, environ=self.env, http_client=client)
+        _, state, _ = self.start_flow(manager)
+        result = manager.complete_callback("gmail", state=state, code="callback-code")
+        self.assertTrue(result["connected"])
+        self.assertNotIn("user_id", result)
+        self.assertIsNotNone(self.store.get_credential("alice", "gmail"))
+        with self.assertRaises(OAuthExchangeError):
+            manager.complete_callback("gmail", state=state, code="replay-code")
+        self.assertEqual(len(client.calls), 1)
+
+    def test_browser_callback_cannot_be_replayed_for_another_provider(self):
+        client = FakeHttpClient(self.token_payload())
+        manager = OAuthManager(self.store, environ=self.env, http_client=client)
+        _, state, _ = self.start_flow(manager, "gmail")
+        with self.assertRaises(OAuthExchangeError):
+            manager.complete_callback("outlook", state=state, code="code")
+        self.assertEqual(client.calls, [])
+
     def test_refresh_preserves_refresh_token_when_provider_omits_rotation(self):
         client = FakeHttpClient(self.token_payload())
         manager = OAuthManager(self.store, environ=self.env, http_client=client)
