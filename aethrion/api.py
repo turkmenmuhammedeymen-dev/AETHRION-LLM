@@ -21,7 +21,7 @@ from aethrion.connect.runtime import build_connect_service
 from aethrion.connect.imap_smtp import IMAPSMTPAdapter
 from aethrion.connect.contracts import (
     ConnectorAlreadyProcessing, ConnectorCredentialExpired, ConnectorCredentialMissing,
-    ConnectorError, ConnectorPermissionDenied, ConnectorRequest, Operation,
+    ConnectorError, ConnectorPermissionDenied, ConnectorRateLimited, ConnectorRequest, Operation,
 )
 from aethrion import openai_compat
 from fastapi.responses import JSONResponse
@@ -797,6 +797,8 @@ def connect_execute(
         raise HTTPException(status_code=401, detail="Provider authorization expired; reconnect the account.") from exc
     except ConnectorAlreadyProcessing as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ConnectorRateLimited as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     except ConnectorError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:
