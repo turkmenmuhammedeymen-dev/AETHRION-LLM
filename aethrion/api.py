@@ -741,16 +741,18 @@ def connect_execute(
 @app.get("/connect/status")
 def connect_status():
     try:
-        store = ConnectStore.from_environment()
+        service = build_connect_service()
         configured = True
+        available = list(service.registry.available())
     except Exception:
         configured = False
+        available = []
     return {
         "service": "AETHRION CONNECT",
-        "status": "core_storage_ready" if configured else "configuration_required",
-        "available_providers": [],
+        "status": "provider_adapters_ready" if configured else "configuration_required",
+        "available_providers": available,
         "oauth_providers": ["gmail", "outlook", "google_calendar", "google_drive"],
         "planned_providers": ["imap_smtp"],
         "provider_execution_enabled": configured,
-        "note": "Provider adapters are installed; live account tests, file-content streaming and the management UI remain pending.",
+        "note": "Google/Microsoft REST adapters are installed; live account verification, Drive file-content streaming, IMAP/SMTP and the management UI remain pending.",
     }
