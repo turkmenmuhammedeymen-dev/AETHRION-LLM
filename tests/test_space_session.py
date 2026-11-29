@@ -26,6 +26,30 @@ class SessionTests(unittest.TestCase):
             r = self._run_session("chat", 10, root=d, api=Fake(), environ=ENV,
                                runner=lambda *a, **k: SimpleNamespace(returncode=2, stdout="", stderr="gate closed"))
             self.assertFalse(r["trainer_ok"]); self.assertEqual(r["pushed"], []); self.assertFalse(r["released"])
+
+    def test_failed_session_does_not_reuse_stale_success_report_and_keeps_diagnostics(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._config(d, "chat", "artifacts")
+            output = Path(d, "artifacts")
+            output.mkdir(parents=True, exist_ok=True)
+            (output / "training_report.json").write_text(
+                json.dumps({"status": "training_complete_not_released", "steps": 2500}),
+                encoding="utf-8",
+            )
+            r = self._run_session(
+                "chat", 10, root=d, api=Fake(), environ=ENV,
+                runner=lambda *a, **k: SimpleNamespace(
+                    returncode=1, stdout="child stdout failure", stderr="child stderr traceback"
+                ),
+            )
+            self.assertFalse(r["trainer_ok"])
+            self.assertEqual(r["progress"]["status"], "training_failed_not_released")
+            self.assertIsNone(r["progress"]["step"])
+            self.assertFalse(r["progress"]["complete"])
+            self.assertEqual(r["pushed"], [])
+            self.assertIn("child stdout failure", r["trainer_tail"])
+            self.assertIn("child stderr traceback", r["trainer_tail"])
+
     def test_success_pushes_checkpoint(self):
         with tempfile.TemporaryDirectory() as d:
             self._config(d, "chat", "artifacts")
