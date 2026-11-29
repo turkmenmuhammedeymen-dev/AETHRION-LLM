@@ -145,7 +145,7 @@ class IMAPSMTPAdapter:
     def _mailbox(value: Any) -> str:
         if value is None:
             return "INBOX"
-        if value not in {"INBOX", "Drafts"}:
+        if not isinstance(value, str) or value not in {"INBOX", "Drafts"}:
             raise ConnectorError("Only INBOX and Drafts mailboxes are supported.")
         return value
 
@@ -227,7 +227,10 @@ class IMAPSMTPAdapter:
                     status, data = imap.uid("search", None, search)
                     if status != "OK":
                         raise ConnectorError("IMAP search failed.")
-                    uids = (data[0] or b"").split()[-min(max(int(payload.get("limit", 20)), 1), 50):]
+                    limit = payload.get("limit", 20)
+                    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
+                        raise ConnectorError("IMAP message limit must be between 1 and 50.")
+                    uids = (data[0] or b"").split()[-limit:]
                     return {"messages": [{"message_id": uid.decode("ascii")} for uid in uids]}
                 if action == "get_message":
                     uid = self._uid(payload.get("message_id"))
@@ -256,16 +259,23 @@ class IMAPSMTPAdapter:
                     return {"draft_saved": True}
                 uid = self._uid(payload.get("message_id"))
                 if action == "mark_read":
-                    flag = "\\Seen" if payload.get("read", True) is True else "\\Seen"
-                    status, _ = imap.uid("store", uid, "+FLAGS", flag)
+                    read = payload.get("read", True)
+                    if type(read) is not bool:
+                        raise ConnectorError("read must be a boolean.")
+                    mode = "+FLAGS" if read else "-FLAGS"
+                    status, _ = imap.uid("store", uid, mode, "\\Seen")
                     if status != "OK":
                         raise ConnectorError("IMAP message flag update failed.")
                     return {"message_id": uid, "updated": True}
                 status, _ = imap.uid("store", uid, "+FLAGS", "\\Deleted")
                 if status != "OK":
                     raise ConnectorError("IMAP delete flag update failed.")
-                imap.expunge()
-                return {"message_id": uid, "deleted": True}
+                try:
+                    status, _ = imap.uid("expunge", uid)
+                    deleted = status == "OK"
+                except Exception:
+                    deleted = False
+                return {"message_id": uid, "deleted": deleted, "delete_marked": True}
             finally:
                 try:
                     imap.logout()
