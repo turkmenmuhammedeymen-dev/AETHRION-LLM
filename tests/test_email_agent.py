@@ -15,7 +15,7 @@ class FakeAdapter:
 
     def execute(self, *, operation, action, payload, credential, user_id):
         self.calls.append((operation, action, payload, user_id))
-        return {"message_id": "sent-1", "thread_id": payload["thread_id"]}
+        return {"message_id": "sent-1", "thread_id": payload.get("thread_id", "outgoing")}
 
 
 class EmailAgentTests(unittest.TestCase):
