@@ -304,6 +304,8 @@ class ApiHttpIntegrationTests(unittest.TestCase):
             "/connect/permissions",
             "/connect/activity",
             "/connect/execute",
+            "/email-agent/draft",
+            "/email-agent/send",
             "/connect/imap-smtp/connect",
             "/connect/providers",
             "/connect/oauth/{provider}/start",
