@@ -24,6 +24,10 @@ class ConnectStore:
             raise ValueError("CONNECT encryption key must be exactly 32 bytes.")
         self.database = Path(database)
         self.database.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(self.database.parent, 0o700)
+        except OSError:
+            pass
         self._cipher = AESGCM(encryption_key)
         self._initialize()
 
@@ -91,10 +95,15 @@ class ConnectStore:
                     PRIMARY KEY (user_id, provider, idempotency_key)
                 );
             """)
-        try:
-            os.chmod(self.database, 0o600)
-        except OSError:
-            pass
+        for candidate in (
+            self.database,
+            Path(str(self.database) + "-wal"),
+            Path(str(self.database) + "-shm"),
+        ):
+            try:
+                os.chmod(candidate, 0o600)
+            except OSError:
+                pass
 
     @staticmethod
     def _aad(user_id: str, provider: str, name: str) -> bytes:
@@ -143,6 +152,8 @@ class ConnectStore:
         return cur.rowcount > 0
 
     def grant(self, user_id: str, provider: str, operation: str, resource_scope: str) -> None:
+        if operation not in {"read", "draft", "send", "modify", "delete"}:
+            raise ValueError("Unsupported connector operation.")
         now = time.time()
         with self._connect() as conn:
             conn.execute(
@@ -179,7 +190,7 @@ class ConnectStore:
                 (request_id, user_id, provider, operation, action, outcome, rendered, time.time()),
             )
 
-    def reserve_idempotency(self, user_id: str, provider: str, key: str, request_id: str) -> tuple[str, dict[str, Any] | None]:
+    def reserve_idempotency(self, user_id: str, provider: str, key: str, request_id: str) -> str:
         now = time.time()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -189,23 +200,21 @@ class ConnectStore:
             ).fetchone()
             if row:
                 conn.execute("COMMIT")
-                result = json.loads(row["result_json"]) if row["result_json"] else None
-                return row["status"], result
+                return row["status"]
             conn.execute(
                 "INSERT INTO idempotency VALUES(?,?,?,?,?,?,?,?)",
                 (user_id, provider, key, request_id, "pending", None, now, now),
             )
             conn.execute("COMMIT")
-        return "new", None
+        return "new"
 
-    def finish_idempotency(self, user_id: str, provider: str, key: str, status: str, result: dict[str, Any] | None) -> None:
+    def finish_idempotency(self, user_id: str, provider: str, key: str, status: str) -> None:
         if status not in {"completed", "failed"}:
             raise ValueError("Idempotency status must be completed or failed.")
-        rendered = json.dumps(result, ensure_ascii=False, separators=(",", ":")) if result is not None else None
         with self._connect() as conn:
             conn.execute(
-                "UPDATE idempotency SET status=?,result_json=?,updated_at=? WHERE user_id=? AND provider=? AND idempotency_key=?",
-                (status, rendered, time.time(), user_id, provider, key),
+                "UPDATE idempotency SET status=?,result_json=NULL,updated_at=? WHERE user_id=? AND provider=? AND idempotency_key=?",
+                (status, time.time(), user_id, provider, key),
             )
 
     def audit_events(self, user_id: str, limit: int = 100) -> list[dict[str, Any]]:
