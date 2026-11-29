@@ -328,8 +328,9 @@ class NativeModelRuntime:
         frame_count = int(lengths[0].item())
         mel = acoustic(context, alignment[:, :frame_count])
         waveform = vocoder(mel.transpose(1, 2))[0]
-        processor = self.processor("tts")
-        sample_rate = int(processor.get("sample_rate", 16000))
+        # VOCODER training data uses 16 kHz PCM; standalone vocoding must not
+        # require the separate TTS model or its processor to be installed.
+        sample_rate = 16000
         if not 8000 <= sample_rate <= 96000:
             raise NativeRuntimeError("TTS processor sample_rate must be between 8000 and 96000.")
         destination = Path(output_path) if output_path else Path(tempfile.gettempdir()) / (
