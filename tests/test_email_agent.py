@@ -115,6 +115,16 @@ class EmailAgentTests(unittest.TestCase):
         self.assertEqual(self.agent.process(bulk).status, "suppressed")
         self.assertEqual(len(self.adapter.calls), 0)
 
+    def test_truncated_email_body_requires_review(self):
+        message = EmailMessage(
+            message_id="msg-truncated", thread_id="thread-truncated",
+            from_address="sender@example.org", to_address="contact@emsyllis.tech",
+            subject="Long message", body="partial body", body_truncated=True,
+        )
+        result = self.agent.process(message)
+        self.assertEqual(result.status, "review_required")
+        self.assertEqual(len(self.adapter.calls), 0)
+
     def test_attachments_require_review(self):
         message = EmailMessage(
             message_id="msg-6", thread_id="thread-6", from_address="sender@example.org",
