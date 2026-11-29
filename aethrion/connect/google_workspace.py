@@ -76,7 +76,10 @@ class _ProviderHTTP:
         try:
             value = response.json()
         except Exception:
-            value = {"content_base64": base64.b64encode(response.content[:32_000]).decode("ascii")}
+            value = {
+                "content_base64": base64.b64encode(response.content[:32_000]).decode("ascii"),
+                "content_truncated": len(response.content) > 32_000,
+            }
         if not isinstance(value, dict):
             raise ConnectorError("Provider returned an unexpected response shape.")
         return value
@@ -101,7 +104,8 @@ class GoogleWorkspaceAdapter:
         }:
             return self._calendar(operation, action, payload, token)
         if self.provider_id == "google_drive" and action in {
-            "list_files", "get_file", "create_folder", "update_file_metadata", "delete_file",
+            "list_files", "get_file", "create_folder", "update_file_metadata",
+            "upload_file", "download_file", "delete_file",
         }:
             return self._drive(operation, action, payload, token)
         raise ConnectorError(f"Unsupported Google Workspace action: {action}")
@@ -251,6 +255,39 @@ class GoogleWorkspaceAdapter:
             if not body:
                 raise ConnectorError("No supported Drive metadata changes were supplied.")
             return self.http.request("PATCH", base + f"/{fid}", token=token, json_body=body)
+        if action == "upload_file":
+            _expect(operation, Operation.MODIFY, action)
+            name = _text(payload.get("name"), "file name", maximum=255)
+            mime_type = _text(payload.get("mime_type", "text/plain"), "MIME type", maximum=120)
+            if not re.fullmatch(r"[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+", mime_type):
+                raise ConnectorError("Invalid file MIME type.")
+            encoded = _text(payload.get("content_base64"), "file content", maximum=44_000)
+            try:
+                content_bytes = base64.b64decode(encoded, validate=True)
+            except Exception as exc:
+                raise ConnectorError("File content must be valid base64.") from exc
+            if not content_bytes or len(content_bytes) > 32_000:
+                raise ConnectorError("Drive uploads are limited to 32 KB per request.")
+            metadata = {"name": name}
+            if payload.get("parent_id"):
+                metadata["parents"] = [_identifier(payload["parent_id"], "parent_id")]
+            boundary = "aethrion_connect_" + base64.urlsafe_b64encode(
+                __import__("secrets").token_bytes(12)
+            ).decode("ascii").rstrip("=")
+            body = (
+                f"--{boundary}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n"
+                + json.dumps(metadata, ensure_ascii=False)
+                + f"\\r\\n--{boundary}\\r\\nContent-Type: {mime_type}\\r\\n\\r\\n"
+            ).encode("utf-8") + content_bytes + f"\\r\\n--{boundary}--".encode("ascii")
+            return self.http.request(
+                "POST", "https://www.googleapis.com/upload/drive/v3/files",
+                token=token, params={"uploadType": "multipart"},
+                content=body, headers={"Content-Type": f"multipart/related; boundary={boundary}"},
+            )
+        if action == "download_file":
+            _expect(operation, Operation.READ, action)
+            fid = quote(_identifier(payload.get("file_id"), "file_id"), safe="")
+            return self.http.request("GET", base + f"/{fid}", token=token, params={"alt": "media"})
         if action == "delete_file":
             _expect(operation, Operation.DELETE, action)
             fid = quote(_identifier(payload.get("file_id"), "file_id"), safe="")
