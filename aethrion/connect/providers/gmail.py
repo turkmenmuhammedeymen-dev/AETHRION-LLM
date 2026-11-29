@@ -115,7 +115,7 @@ class GmailAdapter:
         body_truncated = False
 
         def visit(part: Mapping[str, Any]) -> None:
-            nonlocal has_attachments
+            nonlocal has_attachments, body_truncated
             filename = part.get("filename")
             if isinstance(filename, str) and filename:
                 has_attachments = True
