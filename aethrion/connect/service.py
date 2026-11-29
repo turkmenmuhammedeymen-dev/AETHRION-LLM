@@ -121,13 +121,28 @@ class ConnectService:
         if status == "failed":
             raise ConnectorAlreadyProcessing("This idempotency key previously failed; use a new key after review.")
         try:
-            result = adapter.execute(
-                operation=request.operation,
-                action=request.action,
-                payload=dict(request.payload),
-                credential=credential,
-                user_id=principal.user_id,
-            )
+            try:
+                result = adapter.execute(
+                    operation=request.operation,
+                    action=request.action,
+                    payload=dict(request.payload),
+                    credential=credential,
+                    user_id=principal.user_id,
+                )
+            except ConnectorCredentialExpired:
+                if self.credential_refresher is None:
+                    raise
+                self.credential_refresher(principal, request.provider)
+                credential = self.store.get_credential(principal.user_id, request.provider)
+                if credential is None:
+                    raise ConnectorCredentialExpired("Provider credential disappeared during refresh.")
+                result = adapter.execute(
+                    operation=request.operation,
+                    action=request.action,
+                    payload=dict(request.payload),
+                    credential=credential,
+                    user_id=principal.user_id,
+                )
             if not isinstance(result, dict):
                 raise ConnectorError("Connector adapter returned an invalid result.")
             import json
