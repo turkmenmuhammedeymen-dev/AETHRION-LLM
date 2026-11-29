@@ -2,22 +2,67 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+import time
+from typing import Any, Callable
 
 from .contracts import (
-    ConnectorAlreadyProcessing, ConnectorCredentialMissing, ConnectorError,
+    ConnectorAlreadyProcessing, ConnectorCredentialMissing, ConnectorCredentialExpired,
+    ConnectorRateLimited, ConnectorError,
     ConnectorPermissionDenied, ConnectorPrincipal, ConnectorRequest, ConnectorResult, Operation,
 )
 from .registry import ConnectorRegistry
 from .store import ConnectStore
 
 
+ACTION_SCOPES = {
+    ("gmail", "list_messages"): ("read", "mailbox:read"),
+    ("gmail", "get_thread"): ("read", "mailbox:read"),
+    ("gmail", "create_draft"): ("draft", "mailbox:draft"),
+    ("gmail", "send_message"): ("send", "mailbox:send"),
+    ("gmail", "reply_to_thread"): ("send", "mailbox:send"),
+    ("gmail", "modify_labels"): ("modify", "mailbox:modify"),
+    ("gmail", "trash_message"): ("delete", "mailbox:delete"),
+    ("outlook", "list_messages"): ("read", "mailbox:read"),
+    ("outlook", "get_message"): ("read", "mailbox:read"),
+    ("outlook", "create_draft"): ("draft", "mailbox:draft"),
+    ("outlook", "send_message"): ("send", "mailbox:send"),
+    ("outlook", "reply_to_thread"): ("send", "mailbox:send"),
+    ("outlook", "modify_message"): ("modify", "mailbox:modify"),
+    ("outlook", "delete_message"): ("delete", "mailbox:delete"),
+    ("google_calendar", "list_events"): ("read", "calendar:read"),
+    ("google_calendar", "create_event"): ("modify", "calendar:modify"),
+    ("google_calendar", "update_event"): ("modify", "calendar:modify"),
+    ("google_calendar", "delete_event"): ("delete", "calendar:delete"),
+    ("google_drive", "list_files"): ("read", "drive:read"),
+    ("google_drive", "get_file"): ("read", "drive:read"),
+    ("google_drive", "create_folder"): ("modify", "drive:modify"),
+    ("google_drive", "update_file_metadata"): ("modify", "drive:modify"),
+    ("google_drive", "upload_file"): ("modify", "drive:modify"),
+    ("google_drive", "download_file"): ("read", "drive:read"),
+    ("google_drive", "delete_file"): ("delete", "drive:delete"),
+    ("imap_smtp", "verify_connection"): ("read", "mailbox:read"),
+    ("imap_smtp", "list_messages"): ("read", "mailbox:read"),
+    ("imap_smtp", "get_message"): ("read", "mailbox:read"),
+    ("imap_smtp", "create_draft"): ("draft", "mailbox:draft"),
+    ("imap_smtp", "send_message"): ("send", "mailbox:send"),
+    ("imap_smtp", "mark_read"): ("modify", "mailbox:modify"),
+    ("imap_smtp", "delete_message"): ("delete", "mailbox:delete"),
+}
+
+
 class ConnectService:
     """Shared tool execution service; callers must pass a trusted authenticated principal."""
 
-    def __init__(self, store: ConnectStore, registry: ConnectorRegistry):
+    def __init__(
+        self,
+        store: ConnectStore,
+        registry: ConnectorRegistry,
+        *,
+        credential_refresher: Callable[[ConnectorPrincipal, str], Any] | None = None,
+    ):
         self.store = store
         self.registry = registry
+        self.credential_refresher = credential_refresher
 
     def connect_credential(self, principal: ConnectorPrincipal, provider: str, credential: dict[str, Any]) -> None:
         """Persist provider credentials only after a provider OAuth flow validates them."""
@@ -28,7 +73,7 @@ class ConnectService:
         self.store.put_credential(principal.user_id, provider, "oauth", credential)
         self.store.record_audit(
             str(uuid.uuid4()), principal.user_id, provider, "modify", "connect_account",
-            "success", {"credential_stored": True},
+            "success", {"credential_stored": True, "actor_id": principal.actor_id},
         )
 
     def disconnect(self, principal: ConnectorPrincipal, provider: str) -> bool:
@@ -38,25 +83,25 @@ class ConnectService:
         revoked_grants = self.store.revoke_provider_grants(principal.user_id, provider)
         self.store.record_audit(
             str(uuid.uuid4()), principal.user_id, provider, "modify", "disconnect_account",
-            "success", {"credential_removed": removed, "grants_revoked": revoked_grants},
+            "success", {"credential_removed": removed, "grants_revoked": revoked_grants, "actor_id": principal.actor_id},
         )
         return removed
 
     def grant(self, principal: ConnectorPrincipal, provider: str, operation: str, resource_scope: str) -> None:
         if not isinstance(principal, ConnectorPrincipal):
             raise TypeError("A trusted ConnectorPrincipal is required.")
-        self.store.grant(principal.user_id, provider, operation, resource_scope)
+        self.store.grant(principal.user_id, provider, operation, resource_scope, principal.actor_id)
 
     def revoke(self, principal: ConnectorPrincipal, provider: str, operation: str, resource_scope: str) -> bool:
         if not isinstance(principal, ConnectorPrincipal):
             raise TypeError("A trusted ConnectorPrincipal is required.")
-        return self.store.revoke(principal.user_id, provider, operation, resource_scope)
+        return self.store.revoke(principal.user_id, provider, operation, resource_scope, principal.actor_id)
 
     def has_permission(self, principal: ConnectorPrincipal, provider: str, operation: Operation, resource_scope: str) -> bool:
         if not isinstance(principal, ConnectorPrincipal) or not isinstance(operation, Operation):
             raise TypeError("A trusted principal and typed Operation are required.")
         return self.store.has_grant(
-            principal.user_id, provider, operation.value, resource_scope
+            principal.user_id, provider, operation.value, resource_scope, principal.actor_id
         )
 
     def consume_rate_limit(
@@ -66,7 +111,8 @@ class ConnectService:
         if not isinstance(principal, ConnectorPrincipal):
             raise TypeError("A trusted ConnectorPrincipal is required.")
         return self.store.consume_rate_limit(
-            principal.user_id, provider, bucket_key, limit=limit, window_seconds=window_seconds
+            principal.user_id, provider, f"{principal.actor_id}:{bucket_key}",
+            limit=limit, window_seconds=window_seconds
         )
 
     def execute(self, principal: ConnectorPrincipal, request: ConnectorRequest) -> ConnectorResult:
@@ -75,22 +121,54 @@ class ConnectService:
         if not isinstance(request, ConnectorRequest):
             raise TypeError("A typed ConnectorRequest is required.")
         request_id = str(uuid.uuid4())
+        known_provider = request.provider in {"gmail", "outlook", "google_calendar", "google_drive", "imap_smtp"}
+        required = ACTION_SCOPES.get((request.provider, request.action))
+        if known_provider and (required is None or required != (request.operation.value, request.resource_scope)):
+            self.store.record_audit(
+                request_id, principal.user_id, request.provider, request.operation.value,
+                request.action, "denied", {"reason": "invalid_action_scope_pair", "actor_id": principal.actor_id},
+            )
+            raise ConnectorPermissionDenied("Connector action, operation and resource scope do not match the allowlist.")
         if not self.store.has_grant(
-            principal.user_id, request.provider, request.operation.value, request.resource_scope
+            principal.user_id, request.provider, request.operation.value, request.resource_scope, principal.actor_id
         ):
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
-                request.action, "denied", {"reason": "missing_exact_permission"},
+                request.action, "denied", {"reason": "missing_exact_permission", "actor_id": principal.actor_id},
             )
             raise ConnectorPermissionDenied("The user has not granted this exact connector operation and scope.")
         adapter = self.registry.resolve(request.provider)
+        limit = 10 if request.operation is Operation.SEND else (20 if request.operation in {Operation.MODIFY, Operation.DELETE} else 60)
+        if not self.store.consume_rate_limit(
+            principal.user_id, request.provider, f"{principal.actor_id}:{request.action}",
+            limit=limit, window_seconds=60,
+        ):
+            self.store.record_audit(
+                request_id, principal.user_id, request.provider, request.operation.value,
+                request.action, "rate_limited", {"actor_id": principal.actor_id},
+            )
+            raise ConnectorRateLimited("Connector action rate limit exceeded; retry later.")
         credential = self.store.get_credential(principal.user_id, request.provider)
         if credential is None:
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
-                request.action, "unavailable", {"reason": "credential_missing"},
+                request.action, "unavailable", {"reason": "credential_missing", "actor_id": principal.actor_id},
             )
             raise ConnectorCredentialMissing("The provider account is not connected.")
+        expires_at = credential.get("expires_at")
+        if expires_at is not None:
+            if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)):
+                raise ConnectorCredentialExpired("Stored provider token expiry metadata is invalid.")
+            if float(expires_at) <= time.time() + 60:
+                if self.credential_refresher is None:
+                    raise ConnectorCredentialExpired("Provider token is expired and automatic refresh is not configured.")
+                try:
+                    self.credential_refresher(principal, request.provider)
+                    credential = self.store.get_credential(principal.user_id, request.provider)
+                except Exception as exc:
+                    raise ConnectorCredentialExpired("Provider token refresh failed; reconnect the account.") from exc
+                if credential is None or not isinstance(credential.get("access_token"), str):
+                    raise ConnectorCredentialExpired("Provider token refresh did not produce a usable access token.")
         status = self.store.reserve_idempotency(
             principal.user_id, request.provider, request.idempotency_key, request_id
         )
@@ -99,13 +177,28 @@ class ConnectService:
         if status == "failed":
             raise ConnectorAlreadyProcessing("This idempotency key previously failed; use a new key after review.")
         try:
-            result = adapter.execute(
-                operation=request.operation,
-                action=request.action,
-                payload=dict(request.payload),
-                credential=credential,
-                user_id=principal.user_id,
-            )
+            try:
+                result = adapter.execute(
+                    operation=request.operation,
+                    action=request.action,
+                    payload=dict(request.payload),
+                    credential=credential,
+                    user_id=principal.user_id,
+                )
+            except ConnectorCredentialExpired:
+                if self.credential_refresher is None:
+                    raise
+                self.credential_refresher(principal, request.provider)
+                credential = self.store.get_credential(principal.user_id, request.provider)
+                if credential is None:
+                    raise ConnectorCredentialExpired("Provider credential disappeared during refresh.")
+                result = adapter.execute(
+                    operation=request.operation,
+                    action=request.action,
+                    payload=dict(request.payload),
+                    credential=credential,
+                    user_id=principal.user_id,
+                )
             if not isinstance(result, dict):
                 raise ConnectorError("Connector adapter returned an invalid result.")
             import json
@@ -132,7 +225,7 @@ class ConnectService:
             )
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
-                request.action, "success", {"result_keys": sorted(result)[:30]},
+                request.action, "success", {"result_keys": sorted(result)[:30], "actor_id": principal.actor_id},
             )
             return ConnectorResult(request.provider, request.action, request.operation, result, request_id)
         except Exception as exc:
@@ -141,6 +234,6 @@ class ConnectService:
             )
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
-                request.action, "failed", {"error_type": type(exc).__name__},
+                request.action, "failed", {"error_type": type(exc).__name__, "actor_id": principal.actor_id},
             )
             raise
