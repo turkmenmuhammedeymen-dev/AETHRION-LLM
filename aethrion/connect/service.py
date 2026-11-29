@@ -35,9 +35,10 @@ class ConnectService:
         if not isinstance(principal, ConnectorPrincipal):
             raise TypeError("A trusted ConnectorPrincipal is required.")
         removed = self.store.delete_credential(principal.user_id, provider)
+        revoked_grants = self.store.revoke_provider_grants(principal.user_id, provider)
         self.store.record_audit(
             str(uuid.uuid4()), principal.user_id, provider, "modify", "disconnect_account",
-            "success", {"credential_removed": removed},
+            "success", {"credential_removed": removed, "grants_revoked": revoked_grants},
         )
         return removed
 
@@ -90,6 +91,22 @@ class ConnectService:
             )
             if not isinstance(result, dict):
                 raise ConnectorError("Connector adapter returned an invalid result.")
+            import json
+            rendered_result = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+            if len(rendered_result.encode("utf-8")) > 64_000:
+                raise ConnectorError("Connector adapter result exceeds the 64 KiB response budget.")
+            forbidden_keys = {"access_token", "refresh_token", "id_token", "client_secret",
+                              "password", "authorization", "set-cookie", "cookie"}
+            def reject_secret_fields(value: Any) -> None:
+                if isinstance(value, dict):
+                    for key, child in value.items():
+                        if isinstance(key, str) and key.lower().replace("-", "_") in forbidden_keys:
+                            raise ConnectorError("Connector adapter attempted to return credential material.")
+                        reject_secret_fields(child)
+                elif isinstance(value, list):
+                    for child in value:
+                        reject_secret_fields(child)
+            reject_secret_fields(result)
             # Cache only the adapter result for idempotent replay. Provider adapters
             # must avoid including credentials or secret headers in their result.
             self.store.finish_idempotency(
