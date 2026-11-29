@@ -108,29 +108,35 @@ class AETHRION3D(nn.Module):
 
 
 
-def normalize_point_cloud(points: torch.Tensor, *, radius_quantile: float = 0.99) -> torch.Tensor:
+def normalize_point_cloud(points: torch.Tensor, *, radius_quantile: float = 0.95) -> torch.Tensor:
     """Center and robustly scale [N,3] or [B,N,3] clouds into the unit sphere.
 
     The percentile radius prevents a few runaway diffusion points from defining
     the scale of the entire object. Points beyond that radius are projected onto
     the unit sphere; this fixes coordinate explosions, not semantic shape errors.
     """
-    if not isinstance(points, torch.Tensor) or points.ndim not in {2, 3} or points.size(-1) != 3:
-        raise ValueError("points must have shape [N,3] or [B,N,3].")
+    if (
+        not isinstance(points, torch.Tensor) or points.ndim not in {2, 3}
+        or points.size(-1) != 3 or not points.is_floating_point()
+    ):
+        raise ValueError("points must be a floating-point tensor with shape [N,3] or [B,N,3].")
     if points.size(-2) < 1 or not torch.isfinite(points).all():
         raise ValueError("point cloud must contain finite coordinates.")
     if isinstance(radius_quantile, bool) or not 0.5 <= radius_quantile <= 1.0:
         raise ValueError("radius_quantile must be between 0.5 and 1.0.")
+    # Compute robust statistics in float32 so mixed-precision inference does not
+    # depend on low-precision quantile support or overflow.
+    work = points.float()
     point_dim = -2
-    center = points.median(dim=point_dim, keepdim=True).values
-    centered = points - center
+    center = work.median(dim=point_dim, keepdim=True).values
+    centered = work - center
     radii = torch.linalg.vector_norm(centered, dim=-1, keepdim=True)
     scale = torch.quantile(
         radii.squeeze(-1), radius_quantile, dim=-1, keepdim=True
-    ).unsqueeze(-1).clamp_min(torch.finfo(points.dtype).eps)
+    ).unsqueeze(-1).clamp_min(torch.finfo(work.dtype).eps)
     clipped_radii = radii.clamp_max(scale)
-    unit = centered * (clipped_radii / radii.clamp_min(torch.finfo(points.dtype).eps))
-    return unit / scale
+    unit = centered * (clipped_radii / radii.clamp_min(torch.finfo(work.dtype).eps))
+    return (unit / scale).to(dtype=points.dtype)
 
 
 def point_cloud_to_obj(points: torch.Tensor) -> str:
