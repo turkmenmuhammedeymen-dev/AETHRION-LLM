@@ -4,8 +4,9 @@ from .contracts import ConnectorPrincipal, ConnectorRequest, ConnectorResult, Op
 from .registry import ConnectorRegistry
 from .service import ConnectService
 from .store import ConnectStore
+from .oauth import OAuthManager, OAuthError
 
 __all__ = [
     "ConnectService", "ConnectStore", "ConnectorPrincipal", "ConnectorRegistry",
-    "ConnectorRequest", "ConnectorResult", "Operation",
+    "ConnectorRequest", "ConnectorResult", "Operation", "OAuthManager", "OAuthError",
 ]
