@@ -34,6 +34,7 @@ class EmailMessage:
     body: str
     headers: Mapping[str, str] = field(default_factory=dict)
     has_attachments: bool = False
+    body_truncated: bool = False
 
     def __post_init__(self) -> None:
         for name in ("message_id", "thread_id", "from_address", "to_address"):
@@ -285,6 +286,11 @@ class EmailAgent:
             return EmailAgentResult(
                 "review_required", message.message_id, message.thread_id,
                 reason="Thread context contains a message from a different or invalid thread.",
+            )
+        if message.body_truncated:
+            return EmailAgentResult(
+                "review_required", message.message_id, message.thread_id,
+                reason="The email body exceeded the automatic-processing size limit.",
             )
         if message.has_attachments:
             return EmailAgentResult(
