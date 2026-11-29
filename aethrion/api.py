@@ -16,6 +16,7 @@ from aethrion.document_tools import create_document,extract_document_text,Docume
 from aethrion.security import require_api_token
 from aethrion.connect import ConnectStore, ConnectorPrincipal, Operation
 from aethrion.connect.identity import ConnectIdentityStore
+from aethrion.connect.oauth import OAuthManager, OAuthError
 from aethrion import openai_compat
 from fastapi.responses import JSONResponse
 from aethrion.visual_safety import require_visual_output_allow, VisualSafetyError
@@ -596,6 +597,85 @@ def connect_revoke_permission(
     return {"revoked": revoked}
 
 
+
+@app.get("/connect/providers")
+def connect_providers():
+    return {
+        "providers": [
+            {"id": "gmail", "oauth_supported": True, "execution_ready": False},
+            {"id": "outlook", "oauth_supported": True, "execution_ready": False},
+            {"id": "google_calendar", "oauth_supported": True, "execution_ready": False},
+            {"id": "google_drive", "oauth_supported": True, "execution_ready": False},
+            {"id": "imap_smtp", "oauth_supported": False, "execution_ready": False},
+        ]
+    }
+
+
+@app.post("/connect/oauth/{provider}/start")
+def connect_oauth_start(
+    provider: str,
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    try:
+        result = OAuthManager(_connect_store()).start(principal, provider)
+    except OAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"CONNECT OAuth is unavailable: {type(exc).__name__}") from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
+@app.get("/connect/oauth/callback/{provider}")
+def connect_oauth_callback(
+    provider: str,
+    state: str = Query(min_length=16, max_length=500),
+    code: str | None = Query(default=None, max_length=4096),
+    error: str | None = Query(default=None, max_length=200),
+):
+    # The callback is authenticated by the random, short-lived, single-use state
+    # created for an already authenticated user. It never returns provider tokens.
+    if error:
+        raise HTTPException(status_code=400, detail="The provider declined or cancelled OAuth authorization.")
+    if not code:
+        raise HTTPException(status_code=400, detail="OAuth authorization code is missing.")
+    try:
+        result = OAuthManager(_connect_store()).complete_callback(provider, state=state, code=code)
+    except OAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"CONNECT OAuth callback failed: {type(exc).__name__}") from exc
+    return JSONResponse(
+        {"service": "AETHRION CONNECT", **result},
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
+@app.get("/connect/connections")
+def connect_connections(principal: ConnectorPrincipal = Depends(_connect_principal)):
+    store = _connect_store()
+    providers = ("gmail", "outlook", "google_calendar", "google_drive")
+    return {
+        "connections": [
+            {"provider": provider, "connected": store.get_credential(principal.user_id, provider, "oauth") is not None}
+            for provider in providers
+        ]
+    }
+
+
+@app.delete("/connect/connections/{provider}")
+def connect_disconnect(
+    provider: str,
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    try:
+        result = OAuthManager(_connect_store()).disconnect(principal, provider)
+    except OAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"CONNECT disconnect failed: {type(exc).__name__}") from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/connect/status")
 def connect_status():
     try:
@@ -607,7 +687,8 @@ def connect_status():
         "service": "AETHRION CONNECT",
         "status": "core_storage_ready" if configured else "configuration_required",
         "available_providers": [],
-        "planned_providers": ["gmail", "outlook", "imap_smtp", "google_calendar", "google_drive"],
+        "oauth_providers": ["gmail", "outlook", "google_calendar", "google_drive"],
+        "planned_providers": ["imap_smtp"],
         "provider_execution_enabled": False,
-        "note": "OAuth and provider adapters are not yet installed.",
+        "note": "OAuth authorization foundation is installed; provider API adapters and UI are still pending.",
     }
