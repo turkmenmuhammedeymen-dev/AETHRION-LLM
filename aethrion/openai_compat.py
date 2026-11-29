@@ -22,6 +22,7 @@ MODEL_IDS: dict[str, str] = {
     "aethrion-3d": "3d",
     "aethrion-asr": "asr",
     "aethrion-tts": "tts",
+    "aethrion-vocoder": "vocoder",
 }
 # Only text-in/text-out capabilities can be served by /v1/chat/completions.
 CHAT_COMPLETION_CAPABILITIES = frozenset({"chat", "code", "research", "safety"})
