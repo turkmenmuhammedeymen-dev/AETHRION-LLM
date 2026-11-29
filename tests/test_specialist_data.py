@@ -111,7 +111,7 @@ class SpecialistDataApprovalTests(unittest.TestCase):
                     "text": "synthetic placeholder",
                     "synthetic_fixture": True,
                     "production_training_approved": False,
-                }) + "\\n",
+                }) + "\n",
                 encoding="utf-8",
             )
             payload["sources"][0]["source_path"] = source.name
@@ -132,7 +132,7 @@ class SpecialistDataApprovalTests(unittest.TestCase):
                     "text": "not approved for production",
                     "synthetic_fixture": False,
                     "production_training_approved": False,
-                }) + "\\n",
+                }) + "\n",
                 encoding="utf-8",
             )
             payload["sources"][0]["source_path"] = source.name
