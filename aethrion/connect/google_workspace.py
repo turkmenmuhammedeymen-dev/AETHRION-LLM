@@ -274,9 +274,12 @@ class MicrosoftGraphAdapter:
             _expect(operation, Operation.READ, action)
             limit = min(max(int(payload.get("limit", 20)), 1), 100)
             params = {"$top": limit, "$select": "id,subject,from,toRecipients,receivedDateTime,bodyPreview,isRead,conversationId"}
+            headers = None
             if "query" in payload:
                 params["$search"] = '"' + _text(payload["query"], "Outlook search", maximum=500).replace('"', "") + '"'
-            return self.http.request("GET", self.base + "/messages", token=token, params=params)
+                headers = {"ConsistencyLevel": "eventual"}
+            return self.http.request("GET", self.base + "/messages", token=token,
+                                     params=params, headers=headers)
         if action == "get_message":
             _expect(operation, Operation.READ, action)
             mid = quote(_identifier(payload.get("message_id"), "message_id"), safe="")
