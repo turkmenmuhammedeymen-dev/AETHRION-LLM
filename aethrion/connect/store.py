@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import hashlib
 from contextlib import closing
 import secrets
 import sqlite3
@@ -83,6 +84,14 @@ class ConnectStore:
                     outcome TEXT NOT NULL,
                     detail TEXT NOT NULL,
                     created_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS rate_limits (
+                    user_id TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    bucket_hash TEXT NOT NULL,
+                    window_start INTEGER NOT NULL,
+                    count INTEGER NOT NULL,
+                    PRIMARY KEY (user_id, provider, bucket_hash, window_start)
                 );
                 CREATE TABLE IF NOT EXISTS idempotency (
                     user_id TEXT NOT NULL,
@@ -198,6 +207,34 @@ class ConnectStore:
                 "INSERT INTO audit_events(request_id,user_id,provider,operation,action,outcome,detail,created_at) VALUES(?,?,?,?,?,?,?,?)",
                 (request_id, user_id, provider, operation, action, outcome, rendered, time.time()),
             )
+
+    def consume_rate_limit(
+        self, user_id: str, provider: str, bucket_key: str, *, limit: int, window_seconds: int
+    ) -> bool:
+        if not isinstance(bucket_key, str) or not bucket_key or len(bucket_key) > 500:
+            raise ValueError("rate-limit bucket key must be a non-empty string.")
+        if type(limit) is not int or limit < 1 or type(window_seconds) is not int or window_seconds < 1:
+            raise ValueError("rate-limit limit and window must be positive integers.")
+        bucket_hash = hashlib.sha256(bucket_key.encode("utf-8")).hexdigest()
+        now = int(time.time())
+        window_start = now - (now % window_seconds)
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT count FROM rate_limits WHERE user_id=? AND provider=? AND bucket_hash=? AND window_start=?",
+                (user_id, provider, bucket_hash, window_start),
+            ).fetchone()
+            current = int(row["count"]) if row else 0
+            if current >= limit:
+                conn.execute("COMMIT")
+                return False
+            conn.execute(
+                "INSERT INTO rate_limits VALUES(?,?,?,?,?) "
+                "ON CONFLICT(user_id,provider,bucket_hash,window_start) DO UPDATE SET count=excluded.count",
+                (user_id, provider, bucket_hash, window_start, current + 1),
+            )
+            conn.execute("COMMIT")
+        return True
 
     def reserve_idempotency(self, user_id: str, provider: str, key: str, request_id: str) -> str:
         now = time.time()
