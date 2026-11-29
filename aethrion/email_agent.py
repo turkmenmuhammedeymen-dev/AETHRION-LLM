@@ -245,6 +245,14 @@ class EmailAgent:
             raise ValueError("A single-line subject is required.")
         if _RESTRICTED_RE.search(subject + "\n" + body) or _SECRET_RE.search(body):
             return EmailAgentResult("review_required", request_id, "", reason="Draft contains a legal, financial, sensitive-data or credential-related commitment.")
+        if not self.connect.has_permission(self.principal, self.provider, Operation.SEND, "mailbox:send"):
+            return EmailAgentResult("permission_required", request_id, "", category="outgoing_draft",
+                                    reason="The account owner has not granted the exact send capability.")
+        if not self.connect.consume_rate_limit(
+            self.principal, self.provider, "email-mailbox-outgoing", limit=50, window_seconds=3600
+        ):
+            return EmailAgentResult("rate_limited", request_id, "", category="outgoing_draft",
+                                    reason="The mailbox outgoing-send limit was reached.")
         request = ConnectorRequest(
             provider=self.provider, operation=Operation.SEND, action="send_message",
             resource_scope="mailbox:send",
@@ -318,6 +326,27 @@ class EmailAgent:
             )
         signature = "\n\nEMSYLLIS AI Assistant\nOfficial AI Communication Assistant\nhttps://emsyllis.tech/"
         response = response + signature
+        if not self.connect.has_permission(self.principal, self.provider, Operation.SEND, "mailbox:send"):
+            return EmailAgentResult(
+                "permission_required", message.message_id, message.thread_id,
+                category="routine", reason="The account owner has not granted the exact Gmail send capability.",
+                response=response,
+            )
+        sender_key = f"email-sender:{parseaddr(message.from_address)[1].lower()}"
+        if not self.connect.consume_rate_limit(
+            self.principal, self.provider, sender_key, limit=5, window_seconds=3600
+        ):
+            return EmailAgentResult(
+                "rate_limited", message.message_id, message.thread_id,
+                category="routine", reason="The per-sender automatic reply limit was reached.",
+            )
+        if not self.connect.consume_rate_limit(
+            self.principal, self.provider, "email-mailbox-auto-replies", limit=100, window_seconds=3600
+        ):
+            return EmailAgentResult(
+                "rate_limited", message.message_id, message.thread_id,
+                category="routine", reason="The mailbox automatic reply limit was reached.",
+            )
         request = ConnectorRequest(
             provider=self.provider,
             operation=Operation.SEND,
