@@ -189,6 +189,7 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
         if capability == Capability.VOCODER and (
             runtime.registry.status(Capability.ASR.value) != "ready"
         ):
+            continue
         if capability == Capability.RESEARCH:
             try:
                 runtime.validate_research_index()
@@ -435,7 +436,7 @@ async def audio_transcriptions(file:UploadFile=File(...)):
 @app.post("/audio/vocode", dependencies=[Depends(require_api_token)])
 def audio_vocode(request: dict[str, Any]):
     if Capability.VOCODER.value not in router.available():
-        raise HTTPException(status_code=503, detail="AETHRION-VOCODER is not trained and released with its TTS, ASR and SAFE dependencies.")
+        raise HTTPException(status_code=503, detail="AETHRION-VOCODER is not trained and released with its ASR and SAFE dependencies.")
     mel = request.get("mel")
     if not isinstance(mel, list) or not 1 <= len(mel) <= 1200:
         raise HTTPException(status_code=400, detail="mel must contain between 1 and 1200 frames.")
