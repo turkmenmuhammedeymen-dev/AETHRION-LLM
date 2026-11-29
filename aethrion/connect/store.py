@@ -299,6 +299,33 @@ class ConnectStore:
         except Exception as exc:
             raise ConnectStoreError("OAuth PKCE verifier authentication failed.") from exc
 
+    def consume_oauth_state_for_callback(
+        self, state: str, provider: str, redirect_uri: str
+    ) -> tuple[str, str] | None:
+        """Consume a one-time callback state and return its bound user and PKCE verifier."""
+        if not isinstance(state, str) or not state or len(state) > 500:
+            return None
+        if not isinstance(provider, str) or not provider or not isinstance(redirect_uri, str) or not redirect_uri:
+            return None
+        state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM oauth_states WHERE state_hash=?", (state_hash,)).fetchone()
+            conn.execute("DELETE FROM oauth_states WHERE state_hash=?", (state_hash,))
+            conn.execute("DELETE FROM oauth_states WHERE expires_at<=?", (time.time(),))
+            conn.execute("COMMIT")
+        if row is None or row["expires_at"] <= time.time():
+            return None
+        if row["provider"] != provider or row["redirect_uri"] != redirect_uri:
+            return None
+        user_id = row["user_id"]
+        aad = ("aethrion-connect-oauth-v1\\0" + state_hash + "\\0" + user_id + "\\0" + provider).encode("utf-8")
+        try:
+            verifier = self._cipher.decrypt(row["verifier_nonce"], row["verifier_ciphertext"], aad).decode("utf-8")
+        except Exception as exc:
+            raise ConnectStoreError("OAuth PKCE verifier authentication failed.") from exc
+        return user_id, verifier
+
     def reserve_idempotency(self, user_id: str, provider: str, key: str, request_id: str) -> str:
         now = time.time()
         with closing(self._connect()) as conn:
