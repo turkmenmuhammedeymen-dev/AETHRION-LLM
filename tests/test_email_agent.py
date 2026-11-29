@@ -124,6 +124,52 @@ class EmailAgentTests(unittest.TestCase):
         self.assertEqual(self.agent.process(message).status, "review_required")
         self.assertEqual(len(self.adapter.calls), 0)
 
+
+    def test_chat_can_request_a_draft_without_sending(self):
+        self.connect.grant(self.principal, "gmail", "send", "mailbox:send")
+        result = self.agent.draft_outgoing(
+            request_id="draft-1", recipient="person@example.org", subject="Collaboration",
+            user_request="Write a polite reply explaining that EMSYLLIS has no funding yet.",
+        )
+        self.assertEqual(result.status, "draft_created")
+        self.assertIn("EMSYLLIS AI Assistant", result.response)
+        self.assertEqual(len(self.adapter.calls), 0)
+
+    def test_outgoing_draft_requires_explicit_send_action(self):
+        self.connect.grant(self.principal, "gmail", "send", "mailbox:send")
+        result = self.agent.send_outgoing_draft(
+            request_id="draft-2", recipient="person@example.org", subject="Hello",
+            body="Hello, thank you for your message.",
+        )
+        self.assertEqual(result.status, "send_confirmation_required")
+        self.assertEqual(len(self.adapter.calls), 0)
+
+    def test_outgoing_draft_sends_only_after_explicit_user_action(self):
+        self.connect.grant(self.principal, "gmail", "send", "mailbox:send")
+        result = self.agent.send_outgoing_draft(
+            request_id="draft-3", recipient="Person <person@example.org>", subject="Hello",
+            body="Hello, thank you for your message.", explicit_user_send=True,
+        )
+        self.assertEqual(result.status, "sent")
+        self.assertEqual(self.adapter.calls[0][1], "send_message")
+
+    def test_email_subject_rejects_header_injection(self):
+        with self.assertRaises(ValueError):
+            EmailMessage(
+                message_id="msg-7", thread_id="thread-7", from_address="sender@example.org",
+                to_address="contact@emsyllis.tech", subject="Hello\\r\\nBcc: attacker@example.org",
+                body="hello",
+            )
+
+    def test_mismatched_thread_context_requires_review(self):
+        other = EmailMessage(
+            message_id="msg-other", thread_id="another-thread", from_address="contact@emsyllis.tech",
+            to_address="sender@example.org", subject="Old", body="previous context",
+        )
+        result = self.agent.process(self.message, thread=[other])
+        self.assertEqual(result.status, "review_required")
+        self.assertEqual(len(self.adapter.calls), 0)
+
     def test_generated_payment_commitment_is_blocked(self):
         agent = EmailAgent(
             connect=self.connect, principal=self.principal,
