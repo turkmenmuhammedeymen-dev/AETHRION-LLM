@@ -43,5 +43,16 @@ class ConnectIdentityTests(unittest.TestCase):
         self.assertNotIn("token_hash", rows[0])
         self.assertNotIn(token, str(rows))
 
+    def test_api_auth_dependency_builds_principal_from_per_user_token(self):
+        import os
+        from unittest.mock import patch
+        from aethrion.api import _connect_principal
+        token_id, token = self.store.issue_token("api-user", "test")
+        with patch.dict(os.environ, {"AETHRION_CONNECT_DATABASE": str(Path(self.tmp.name) / "identity.sqlite3")}):
+            principal = _connect_principal("Bearer " + token)
+            self.assertEqual(principal.user_id, "api-user")
+            with self.assertRaises(Exception):
+                _connect_principal("Bearer invalid-token")
+
 if __name__ == "__main__":
     unittest.main()
