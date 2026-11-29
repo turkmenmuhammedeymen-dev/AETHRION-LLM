@@ -7,7 +7,7 @@ from aethrion.connect import (
     ConnectorRequest, Operation,
 )
 from aethrion.connect.contracts import (
-    ConnectorAlreadyProcessing, ConnectorCredentialMissing, ConnectorPermissionDenied,
+    ConnectorAlreadyProcessing, ConnectorCredentialMissing, ConnectorPermissionDenied, ConnectorError,
 )
 
 
@@ -16,10 +16,11 @@ class FakeAdapter:
 
     def __init__(self):
         self.calls = 0
+        self.extra = {}
 
     def execute(self, *, operation, action, payload, credential, user_id):
         self.calls += 1
-        return {"message_id": "fake-123", "owner": user_id, "subject": payload.get("subject")}
+        return {"message_id": "fake-123", "owner": user_id, "subject": payload.get("subject"), **self.extra}
 
 
 class ConnectCoreTests(unittest.TestCase):
@@ -80,6 +81,13 @@ class ConnectCoreTests(unittest.TestCase):
             self.service.execute(self.alice, self.request)
         self.assertEqual(first.data["message_id"], "fake-123")
         self.assertEqual(self.adapter.calls, 1)
+
+    def test_adapter_cannot_return_credential_material(self):
+        self.service.connect_credential(self.alice, "fake-mail", {"access_token": "secret"})
+        self.service.grant(self.alice, "fake-mail", "read", "mailbox:inbox")
+        self.adapter.extra = {"access_token": "leak"}
+        with self.assertRaises(ConnectorError):
+            self.service.execute(self.alice, self.request)
 
     def test_disconnect_removes_only_selected_users_credential(self):
         self.service.connect_credential(self.alice, "fake-mail", {"access_token": "alice"})
