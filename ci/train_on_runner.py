@@ -116,7 +116,7 @@ def main() -> int:
             valid_progress = _has_verified_progress(prog)
             if not res.get("trainer_ok") or not valid_progress:
                 print(f"[{model}] refusing unverified session: trainer_ok={res.get('trainer_ok')} progress={prog}", flush=True)
-                print(f"[{model}] trainer tail: {str(res.get('trainer_tail'))[-900:]}", flush=True)
+                print(f"[{model}] trainer tail: {str(res.get('trainer_tail'))[-12000:]}", flush=True)
                 failures += 1
                 # Unknown progress is a hard stop: repeating it only re-uploads the same artifact.
                 break
