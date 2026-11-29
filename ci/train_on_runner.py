@@ -29,6 +29,35 @@ def _has_verified_progress(progress: dict) -> bool:
     )
 
 
+def summarize_training(summary: dict, selected_models: list[str]) -> tuple[dict, bool]:
+    """A workflow is successful only when every selected model has a verified completion report."""
+    complete_count = sum(
+        isinstance(summary.get(model), dict)
+        and summary[model].get("ok") is True
+        and summary[model].get("complete") is True
+        for model in selected_models
+    )
+    failed_count = sum(
+        not isinstance(summary.get(model), dict) or summary[model].get("ok") is not True
+        for model in selected_models
+    )
+    incomplete_count = len(selected_models) - complete_count - failed_count
+    success = len(summary) == len(selected_models) and complete_count == len(selected_models)
+    report = {
+        "format": "aethrion-specialist-training-summary-v2",
+        "selected_model_count": len(selected_models),
+        "completed_count": complete_count,
+        "incomplete_count": incomplete_count,
+        "failed_count": failed_count,
+        "overall_status": "all_models_completed_not_released" if success else (
+            "training_failed_not_released" if failed_count else "training_incomplete_not_released"
+        ),
+        "released_count": 0,
+        "models": summary,
+    }
+    return report, success
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+", default=MODELS)
