@@ -19,10 +19,14 @@ class ConnectorPrincipal:
     """Authenticated user identity supplied by a trusted application auth layer."""
 
     user_id: str
+    actor_id: str = "chat"
 
     def __post_init__(self) -> None:
         if not isinstance(self.user_id, str) or not self.user_id.strip() or len(self.user_id) > 200:
             raise ValueError("user_id must be a non-empty authenticated subject of at most 200 characters.")
+        import re
+        if not isinstance(self.actor_id, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", self.actor_id):
+            raise ValueError("actor_id must be a trusted lowercase model or agent identifier.")
 
 
 @dataclass(frozen=True)
