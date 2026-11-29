@@ -146,7 +146,7 @@ class SafeRuntimeGateTests(unittest.TestCase):
             self.assertFalse(audio.exists())
 
 
-    def test_vocoder_requires_tts_asr_and_safety_dependencies(self):
+    def test_vocoder_requires_asr_and_safety_but_not_tts_weights(self):
         cases = [
             {"vocoder": "ready", "safety": "ready"},
             {"vocoder": "ready", "asr": "ready"},
@@ -156,7 +156,7 @@ class SafeRuntimeGateTests(unittest.TestCase):
                 router, _, _ = self._build(statuses)
                 self.assertNotIn("vocoder", router.available())
 
-        runtime, _, _ = self._build({"vocoder": "ready", "safety": "ready", "asr": "ready"})
+        _, _, runtime = self._build({"vocoder": "ready", "safety": "ready", "asr": "ready"})
         with patch.object(api, "NativeModelRuntime", return_value=runtime):
             router, _ = build_router(allow_remote_providers=False)
         self.assertIn("vocoder", router.available())
