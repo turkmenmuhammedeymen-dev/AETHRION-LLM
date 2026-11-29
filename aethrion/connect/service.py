@@ -6,7 +6,8 @@ import time
 from typing import Any, Callable
 
 from .contracts import (
-    ConnectorAlreadyProcessing, ConnectorCredentialMissing, ConnectorCredentialExpired, ConnectorError,
+    ConnectorAlreadyProcessing, ConnectorCredentialMissing, ConnectorCredentialExpired,
+    ConnectorRateLimited, ConnectorError,
     ConnectorPermissionDenied, ConnectorPrincipal, ConnectorRequest, ConnectorResult, Operation,
 )
 from .registry import ConnectorRegistry
@@ -136,6 +137,16 @@ class ConnectService:
             )
             raise ConnectorPermissionDenied("The user has not granted this exact connector operation and scope.")
         adapter = self.registry.resolve(request.provider)
+        limit = 10 if request.operation is Operation.SEND else (20 if request.operation in {Operation.MODIFY, Operation.DELETE} else 60)
+        if not self.store.consume_rate_limit(
+            principal.user_id, request.provider, f"{principal.actor_id}:{request.action}",
+            limit=limit, window_seconds=60,
+        ):
+            self.store.record_audit(
+                request_id, principal.user_id, request.provider, request.operation.value,
+                request.action, "rate_limited", {"actor_id": principal.actor_id},
+            )
+            raise ConnectorRateLimited("Connector action rate limit exceeded; retry later.")
         credential = self.store.get_credential(principal.user_id, request.provider)
         if credential is None:
             self.store.record_audit(
