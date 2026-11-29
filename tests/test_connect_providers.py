@@ -9,6 +9,7 @@ from aethrion.connect.providers.gmail import GmailAdapter
 from aethrion.connect.registry import ConnectorRegistry
 from aethrion.connect.service import ConnectService
 from aethrion.connect.store import ConnectStore
+from aethrion.connect.runtime import build_connect_service
 
 
 class FakeResponse:
@@ -138,6 +139,18 @@ class ProviderAdapterTests(unittest.TestCase):
                 resource_scope="mailbox:read", payload={}, idempotency_key="right-scope",
             ))
             self.assertEqual(result.data, {"messages": []})
+
+
+    def test_runtime_registers_all_four_official_provider_adapters(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            store = ConnectStore(Path(directory) / "connect.sqlite3", b"r" * 32)
+            service = build_connect_service(store=store, http_client=FakeHTTP())
+            self.assertEqual(
+                set(service.registry.available()),
+                {"gmail", "outlook", "google_calendar", "google_drive", "imap_smtp"},
+            )
 
     def test_provider_401_is_typed_as_expired_credential(self):
         http = FakeHTTP([FakeResponse(status=401)])
