@@ -124,7 +124,8 @@ def main() -> int:
             state.update(ok=True, step=prog.get("step"), complete=bool(prog.get("complete")))
             if state["complete"]: break
         summary[model] = state
-    rendered = json.dumps(summary, ensure_ascii=False, indent=2)
+    report, all_complete = summarize_training(summary, list(a.models))
+    rendered = json.dumps(report, ensure_ascii=False, indent=2)
     print("SUMMARY", rendered, flush=True)
     if a.report:
         report_path = Path(a.report).resolve()
@@ -132,7 +133,15 @@ def main() -> int:
         temporary = Path(str(report_path) + ".tmp")
         temporary.write_text(rendered + "\n", encoding="utf-8")
         temporary.replace(report_path)
-    return 0 if all(v["ok"] for v in summary.values()) else 1
+    if not all_complete:
+        print(
+            "TRAINING INCOMPLETE: every selected model must have a verified "
+            "training_complete_not_released report.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
