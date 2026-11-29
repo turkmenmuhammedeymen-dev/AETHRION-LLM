@@ -177,7 +177,13 @@ def run_session(model: str, steps: int, *, root: str | Path = ".", api: Any = No
             "note": "Trainer output was not mirrored to the private artifact repository; no release was made.",
             "trainer_tail": detail,
         }
-    progress = read_progress(directory) if directory.is_dir() else {"status": "unknown", "step": None, "complete": False}
+    # A failed process must never inherit an old successful report from a previous run.
+    # Keep the old report on disk for forensics, but do not treat it as this session's result.
+    progress = (
+        read_progress(directory)
+        if ok and directory.is_dir()
+        else {"status": "training_failed_not_released", "step": None, "complete": False}
+    )
     stdout = str(getattr(result, "stdout", "") or "")
     stderr = str(getattr(result, "stderr", "") or "")
     diagnostics = "\n".join(part for part in (stdout, stderr) if part.strip())
