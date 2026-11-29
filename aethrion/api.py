@@ -1008,5 +1008,5 @@ def connect_status():
         "oauth_providers": ["gmail", "outlook", "google_calendar", "google_drive"],
         "planned_providers": [],
         "provider_execution_enabled": configured,
-        "note": "Google/Microsoft REST adapters are installed; live account verification, Drive file-content streaming, IMAP/SMTP and the management UI remain pending.",
+        "note": "Google/Microsoft and IMAP/SMTP adapters are installed; live account verification, large-file streaming and the management UI remain pending.",
     }
