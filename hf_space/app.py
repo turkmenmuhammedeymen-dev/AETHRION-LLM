@@ -1,9 +1,12 @@
-import os, base64, tempfile
+import os, base64, tempfile, json, uuid
 import spaces
 from pathlib import Path
 import gradio as gr
+import uvicorn
 from fastapi import HTTPException
-from aethrion.api import build_router, get_native_model_statuses, _require_safety_allow_http, _require_safety_allow_chunks_http
+from aethrion.api import app as api_app, build_router, get_native_model_statuses, _require_safety_allow_http, _require_safety_allow_chunks_http
+from aethrion.connect import ConnectorPrincipal, Operation, OAuthManager, ConnectStore, build_connect_service, IMAPSMTPAdapter
+from aethrion.email_agent import EmailAgent, AETHRIONModelUnavailable
 from aethrion.document_tools import create_document, extract_document_text, replace_document_text
 from aethrion.routing import Capability, CapabilityRequest, CapabilityUnavailable
 from aethrion.workspace_agent import MAX_ARCHIVE_BYTES, ProjectWorkspaceAgent, WorkspaceError, read_project_zip
@@ -26,6 +29,139 @@ SPACE_AUTH_ENABLED = SPACE_AUTH is not None
 REMOTE_PROVIDERS_ENABLED = False
 router, providers = build_router(allow_remote_providers=False, allow_local_model=SPACE_AUTH_ENABLED)
 audio = None
+
+
+
+def _connect_principal(request, actor_id="chat"):
+    username = getattr(request, "username", None) if request is not None else None
+    if not SPACE_AUTH_ENABLED or not isinstance(username, str) or not username.strip():
+        raise RuntimeError("CONNECT requires an authenticated Space user.")
+    return ConnectorPrincipal(username.strip(), actor_id=actor_id)
+
+
+def connect_status_ui(request: gr.Request):
+    try:
+        principal = _connect_principal(request)
+        service = build_connect_service()
+        store = service.store
+        connections = [
+            (provider, store.get_credential(principal.user_id, provider, "oauth") is not None)
+            for provider in service.registry.available()
+        ]
+        grants = store.list_grants(principal.user_id)
+        lines = ["### CONNECT status", f"- User scope: {principal.user_id}",
+                 "- Adapters: " + ", ".join(service.registry.available())]
+        lines.extend(f"- {provider}: {'connected' if connected else 'not connected'}" for provider, connected in connections)
+        lines.append(f"- Actor-scoped permissions: {len(grants)}")
+        for item in grants:
+            lines.append(f"  - {item['actor_id']} · {item['provider']} · {item['operation']} · {item['resource_scope']}")
+        return "\n".join(lines)
+    except Exception as exc:
+        return f"CONNECT is not configured: {type(exc).__name__}"
+
+
+def connect_oauth_ui(provider, request: gr.Request):
+    try:
+        principal = _connect_principal(request)
+        result = OAuthManager(ConnectStore.from_environment()).start(principal, provider)
+        return f"[Connect {provider} account]({result['authorization_url']})"
+    except Exception as exc:
+        return f"OAuth setup failed: {type(exc).__name__}"
+
+
+def connect_disconnect_ui(provider, request: gr.Request):
+    try:
+        principal = _connect_principal(request)
+        result = OAuthManager(ConnectStore.from_environment()).disconnect(principal, provider)
+        return f"Disconnected {provider}; local grants revoked: {result.get('grants_revoked', 0)}"
+    except Exception as exc:
+        return f"Disconnect failed: {type(exc).__name__}"
+
+
+def connect_permission_ui(provider, actor_id, operation, scope, request: gr.Request):
+    try:
+        principal = _connect_principal(request, actor_id=actor_id)
+        build_connect_service().grant(principal, provider, operation, scope)
+        return f"Granted {actor_id}: {provider} / {operation} / {scope}"
+    except Exception as exc:
+        return f"Permission update failed: {type(exc).__name__}"
+
+
+def connect_revoke_ui(provider, actor_id, operation, scope, request: gr.Request):
+    try:
+        principal = _connect_principal(request, actor_id=actor_id)
+        revoked = build_connect_service().revoke(principal, provider, operation, scope)
+        return "Permission revoked." if revoked else "No matching permission was found."
+    except Exception as exc:
+        return f"Permission revoke failed: {type(exc).__name__}"
+
+
+def connect_imap_ui(username, password, imap_host, smtp_host, smtp_port, request: gr.Request):
+    principal = _connect_principal(request)
+    credential = {"username": username, "password": password, "imap_host": imap_host,
+                  "imap_port": 993, "smtp_host": smtp_host, "smtp_port": int(smtp_port)}
+    store = ConnectStore.from_environment()
+    adapter = IMAPSMTPAdapter()
+    try:
+        adapter._config(credential)
+        store.put_credential(principal.user_id, "imap_smtp", "oauth", credential)
+        adapter.execute(operation=Operation.READ, action="verify_connection", payload={},
+                        credential=credential, user_id=principal.user_id)
+        return "IMAP/SMTP verified. Credentials are encrypted in CONNECT."
+    except Exception as exc:
+        store.delete_credential(principal.user_id, "imap_smtp")
+        return f"IMAP/SMTP connection failed: {type(exc).__name__}"
+
+
+def connect_activity_ui(request: gr.Request):
+    try:
+        principal = _connect_principal(request)
+        events = ConnectStore.from_environment().audit_events(principal.user_id, limit=100)
+        return "### Recent CONNECT activity\n\n" + json.dumps(events, ensure_ascii=False, indent=2)[:12000]
+    except Exception as exc:
+        return f"Activity unavailable: {type(exc).__name__}"
+
+
+def _build_space_email_agent(request, provider):
+    principal = _connect_principal(request, actor_id="email_agent")
+    own_addresses = [v.strip() for v in os.environ.get("AETHRION_EMAIL_AGENT_OWN_ADDRESSES", "").split(",") if v.strip()]
+    runtime = providers.get("runtime")
+    if runtime is None or "chat" not in router.available():
+        raise AETHRIONModelUnavailable("CHAT and SAFE are not both ready.")
+    if not own_addresses:
+        raise RuntimeError("AETHRION_EMAIL_AGENT_OWN_ADDRESSES is not configured.")
+
+    def generate(prompt):
+        result = runtime.generate_text("chat", prompt, max_new_tokens=512, temperature=0.35, top_k=40, top_p=0.9)
+        text = result.get("text") if isinstance(result, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            raise AETHRIONModelUnavailable("Native CHAT returned no email draft.")
+        return text
+
+    return EmailAgent(connect=build_connect_service(), principal=principal,
+                      generate_with_aethrion=generate, own_addresses=own_addresses, provider=provider)
+
+
+def email_agent_draft_ui(provider, recipient, subject, user_request, request: gr.Request):
+    try:
+        result = _build_space_email_agent(request, provider).draft_outgoing(
+            request_id=uuid.uuid4().hex, recipient=recipient, subject=subject, user_request=user_request)
+        if result.status != "draft_created":
+            return result.reason or result.status, "", ""
+        return "Draft ready. Nothing has been sent.", result.message_id, result.response
+    except Exception as exc:
+        return f"EMAIL_AGENT unavailable: {type(exc).__name__}", "", ""
+
+
+def email_agent_send_ui(provider, request_id, recipient, subject, body, confirm, request: gr.Request):
+    if confirm is not True:
+        return "Check the confirmation box before sending."
+    try:
+        result = _build_space_email_agent(request, provider).send_outgoing_draft(
+            request_id=request_id, recipient=recipient, subject=subject, body=body, explicit_user_send=True)
+        return "Email sent." if result.status == "sent" else (result.reason or result.status)
+    except Exception as exc:
+        return f"EMAIL_AGENT send failed: {type(exc).__name__}"
 
 
 def _remote_disabled_message():
@@ -630,6 +766,104 @@ with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.them
             edit_fmt=gr.Dropdown(["docx","pdf","txt","md","json","csv"],value="docx",label="Edited copy format")
             edit_status=gr.Markdown();edit_download=gr.File(label="Edited copy")
             gr.Button("Create edited copy").click(edit_doc,inputs=[source_edit,find_text,replacement,edit_fmt],outputs=[edit_status,edit_download])
+
+        if SPACE_AUTH_ENABLED:
+            with gr.Tab("CONNECT"):
+                gr.Markdown(
+                    "### AETHRION CONNECT\\nShared first-party integrations. Provider credentials are stored encrypted. "
+                    "Permissions are separate for CHAT and EMAIL_AGENT. The current Space login is the user identity."
+                )
+                connect_refresh = gr.Button("Refresh connection status")
+                connect_status = gr.Markdown()
+                connect_refresh.click(connect_status_ui, outputs=connect_status)
+                with gr.Row():
+                    oauth_provider = gr.Dropdown(
+                        ["gmail", "outlook", "google_calendar", "google_drive"],
+                        value="gmail", label="OAuth provider",
+                    )
+                    oauth_start = gr.Button("Start account connection")
+                    oauth_disconnect = gr.Button("Disconnect provider")
+                oauth_result = gr.Markdown()
+                oauth_start.click(connect_oauth_ui, inputs=oauth_provider, outputs=oauth_result)
+                oauth_disconnect.click(connect_disconnect_ui, inputs=oauth_provider, outputs=oauth_result)
+                gr.Markdown("#### Generic IMAP/SMTP")
+                with gr.Row():
+                    imap_user = gr.Textbox(label="Mailbox username")
+                    imap_password = gr.Textbox(type="password", label="Provider-issued app password")
+                with gr.Row():
+                    imap_host = gr.Textbox(label="IMAP host")
+                    smtp_host = gr.Textbox(label="SMTP host")
+                    smtp_port = gr.Dropdown([465, 587], value=465, label="SMTP TLS port")
+                imap_result = gr.Markdown()
+                gr.Button("Verify and connect IMAP/SMTP").click(
+                    connect_imap_ui,
+                    inputs=[imap_user, imap_password, imap_host, smtp_host, smtp_port],
+                    outputs=imap_result,
+                )
+                gr.Markdown("#### Model-specific permissions")
+                with gr.Row():
+                    grant_provider = gr.Dropdown(
+                        ["gmail", "outlook", "google_calendar", "google_drive", "imap_smtp"],
+                        value="gmail", label="Provider",
+                    )
+                    grant_actor = gr.Dropdown(
+                        ["chat", "email_agent", "code", "research", "document", "vision",
+                         "image", "asr", "tts", "vocoder", "3d", "safety"],
+                        value="chat", label="Model / agent",
+                    )
+                with gr.Row():
+                    grant_operation = gr.Dropdown(
+                        ["read", "draft", "send", "modify", "delete"], value="read", label="Operation"
+                    )
+                    grant_scope = gr.Dropdown(
+                        ["mailbox:read", "mailbox:draft", "mailbox:send", "mailbox:modify",
+                         "mailbox:delete", "calendar:read", "calendar:modify", "calendar:delete",
+                         "drive:read", "drive:modify", "drive:delete"],
+                        value="mailbox:read", label="Exact resource scope",
+                    )
+                permission_result = gr.Markdown()
+                with gr.Row():
+                    gr.Button("Grant permission").click(
+                        connect_permission_ui,
+                        inputs=[grant_provider, grant_actor, grant_operation, grant_scope],
+                        outputs=permission_result,
+                    )
+                    gr.Button("Revoke permission").click(
+                        connect_revoke_ui,
+                        inputs=[grant_provider, grant_actor, grant_operation, grant_scope],
+                        outputs=permission_result,
+                    )
+                activity_result = gr.Markdown()
+                gr.Button("Load recent activity").click(connect_activity_ui, outputs=activity_result)
+
+            with gr.Tab("EMAIL_AGENT"):
+                gr.Markdown(
+                    "EMAIL_AGENT uses native AETHRION CHAT. Drafting never sends. "
+                    "Sending requires a separate email_agent mailbox:send permission and explicit confirmation. "
+                    "Automatic inbound replies are not enabled until provider webhooks are configured."
+                )
+                email_provider = gr.Dropdown(["gmail", "outlook"], value="gmail", label="Mailbox provider")
+                email_recipient = gr.Textbox(label="Recipient")
+                email_subject = gr.Textbox(label="Subject")
+                email_request = gr.Textbox(lines=5, label="What should the email say?")
+                email_status = gr.Markdown()
+                email_request_id = gr.Textbox(label="Draft request ID", interactive=False)
+                email_body = gr.Textbox(lines=12, label="Email draft")
+                gr.Button("Generate draft with AETHRION CHAT").click(
+                    email_agent_draft_ui,
+                    inputs=[email_provider, email_recipient, email_subject, email_request],
+                    outputs=[email_status, email_request_id, email_body],
+                )
+                email_confirm = gr.Checkbox(
+                    label="I reviewed this draft and explicitly confirm sending it", value=False
+                )
+                email_send_status = gr.Markdown()
+                gr.Button("Send confirmed draft").click(
+                    email_agent_send_ui,
+                    inputs=[email_provider, email_request_id, email_recipient,
+                            email_subject, email_body, email_confirm],
+                    outputs=email_send_status,
+                )
         with gr.Tab("Audio"):
             a=gr.Audio(sources=["microphone","upload"],type="filepath")
             text=gr.Markdown();spoken=gr.Audio(type="filepath")
@@ -637,11 +871,13 @@ with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.them
     gr.Markdown("---\nCredentials stay in Space Secrets. Uploaded project code is never executed. Training starts only from the owner-only session panel, after every data gate passes.")
 
 if __name__ == "__main__":
-    demo.queue(default_concurrency_limit=2, max_size=20).launch(
-        server_name="0.0.0.0",
-        server_port=int(os.environ.get("PORT", "7860")),
-        prevent_thread_lock=False,
-        ssr_mode=False,
-        auth=SPACE_AUTH,
-        show_error=True,
+    demo.queue(default_concurrency_limit=2, max_size=20)
+    combined_app = gr.mount_gradio_app(
+        api_app, demo, path="/", auth=SPACE_AUTH, ssr_mode=False
+    )
+    uvicorn.run(
+        combined_app,
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "7860")),
+        log_level="info",
     )
