@@ -74,5 +74,9 @@ class ConnectorCredentialMissing(ConnectorError):
     """No encrypted credential is stored for this user and provider."""
 
 
+class ConnectorCredentialExpired(ConnectorError):
+    """The provider rejected an expired token and refresh was unavailable or failed."""
+
+
 class ConnectorUnavailable(ConnectorError):
     """No adapter is registered for the requested provider."""
