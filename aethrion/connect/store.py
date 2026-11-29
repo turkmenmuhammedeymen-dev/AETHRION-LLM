@@ -71,8 +71,9 @@ class ConnectStore:
                     provider TEXT NOT NULL,
                     operation TEXT NOT NULL,
                     resource_scope TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
                     granted_at REAL NOT NULL,
-                    PRIMARY KEY (user_id, provider, operation, resource_scope)
+                    PRIMARY KEY (user_id, provider, actor_id, operation, resource_scope)
                 );
                 CREATE TABLE IF NOT EXISTS audit_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -115,6 +116,26 @@ class ConnectStore:
                     PRIMARY KEY (user_id, provider, idempotency_key)
                 );
             """)
+
+            grant_columns = {row["name"] for row in conn.execute("PRAGMA table_info(grants)").fetchall()}
+            if "actor_id" not in grant_columns:
+                # Existing user grants were created for the CHAT-facing API only.
+                # Do not silently expand them to every specialist agent.
+                conn.executescript("""
+                    ALTER TABLE grants RENAME TO grants_legacy;
+                    CREATE TABLE grants (
+                        user_id TEXT NOT NULL,
+                        provider TEXT NOT NULL,
+                        operation TEXT NOT NULL,
+                        resource_scope TEXT NOT NULL,
+                        actor_id TEXT NOT NULL,
+                        granted_at REAL NOT NULL,
+                        PRIMARY KEY (user_id, provider, actor_id, operation, resource_scope)
+                    );
+                    INSERT INTO grants(user_id,provider,operation,resource_scope,actor_id,granted_at)
+                    SELECT user_id,provider,operation,resource_scope,'chat',granted_at FROM grants_legacy;
+                    DROP TABLE grants_legacy;
+                """)
         for candidate in (
             self.database,
             Path(str(self.database) + "-wal"),
@@ -179,38 +200,48 @@ class ConnectStore:
             )
         return cur.rowcount
 
-    def grant(self, user_id: str, provider: str, operation: str, resource_scope: str) -> None:
+    def grant(
+        self, user_id: str, provider: str, operation: str, resource_scope: str, actor_id: str = "chat"
+    ) -> None:
+        import re
         if operation not in {"read", "draft", "send", "modify", "delete"}:
             raise ValueError("Unsupported connector operation.")
+        if not isinstance(actor_id, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", actor_id):
+            raise ValueError("Invalid connector actor_id.")
         now = time.time()
         with closing(self._connect()) as conn:
             conn.execute(
-                "INSERT OR IGNORE INTO grants VALUES(?,?,?,?,?)",
-                (user_id, provider, operation, resource_scope, now),
+                "INSERT OR IGNORE INTO grants(user_id,provider,operation,resource_scope,actor_id,granted_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (user_id, provider, operation, resource_scope, actor_id, now),
             )
 
-    def revoke(self, user_id: str, provider: str, operation: str, resource_scope: str) -> bool:
+    def revoke(
+        self, user_id: str, provider: str, operation: str, resource_scope: str, actor_id: str = "chat"
+    ) -> bool:
         with closing(self._connect()) as conn:
             cur = conn.execute(
-                "DELETE FROM grants WHERE user_id=? AND provider=? AND operation=? AND resource_scope=?",
-                (user_id, provider, operation, resource_scope),
+                "DELETE FROM grants WHERE user_id=? AND provider=? AND operation=? AND resource_scope=? AND actor_id=?",
+                (user_id, provider, operation, resource_scope, actor_id),
             )
         return cur.rowcount > 0
 
     def list_grants(self, user_id: str) -> list[dict[str, Any]]:
         with closing(self._connect()) as conn:
             rows = conn.execute(
-                "SELECT provider,operation,resource_scope,granted_at FROM grants "
-                "WHERE user_id=? ORDER BY provider,operation,resource_scope",
+                "SELECT provider,operation,resource_scope,actor_id,granted_at FROM grants "
+                "WHERE user_id=? ORDER BY provider,actor_id,operation,resource_scope",
                 (user_id,),
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def has_grant(self, user_id: str, provider: str, operation: str, resource_scope: str) -> bool:
+    def has_grant(
+        self, user_id: str, provider: str, operation: str, resource_scope: str, actor_id: str = "chat"
+    ) -> bool:
         with closing(self._connect()) as conn:
             row = conn.execute(
-                "SELECT 1 FROM grants WHERE user_id=? AND provider=? AND operation=? AND resource_scope=?",
-                (user_id, provider, operation, resource_scope),
+                "SELECT 1 FROM grants WHERE user_id=? AND provider=? AND operation=? AND resource_scope=? AND actor_id=?",
+                (user_id, provider, operation, resource_scope, actor_id),
             ).fetchone()
         return row is not None
 
