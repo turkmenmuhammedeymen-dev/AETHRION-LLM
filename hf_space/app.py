@@ -766,6 +766,104 @@ with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.them
             edit_fmt=gr.Dropdown(["docx","pdf","txt","md","json","csv"],value="docx",label="Edited copy format")
             edit_status=gr.Markdown();edit_download=gr.File(label="Edited copy")
             gr.Button("Create edited copy").click(edit_doc,inputs=[source_edit,find_text,replacement,edit_fmt],outputs=[edit_status,edit_download])
+
+        if SPACE_AUTH_ENABLED:
+            with gr.Tab("CONNECT"):
+                gr.Markdown(
+                    "### AETHRION CONNECT\\nShared first-party integrations. Provider credentials are stored encrypted. "
+                    "Permissions are separate for CHAT and EMAIL_AGENT. The current Space login is the user identity."
+                )
+                connect_refresh = gr.Button("Refresh connection status")
+                connect_status = gr.Markdown()
+                connect_refresh.click(connect_status_ui, outputs=connect_status)
+                with gr.Row():
+                    oauth_provider = gr.Dropdown(
+                        ["gmail", "outlook", "google_calendar", "google_drive"],
+                        value="gmail", label="OAuth provider",
+                    )
+                    oauth_start = gr.Button("Start account connection")
+                    oauth_disconnect = gr.Button("Disconnect provider")
+                oauth_result = gr.Markdown()
+                oauth_start.click(connect_oauth_ui, inputs=oauth_provider, outputs=oauth_result)
+                oauth_disconnect.click(connect_disconnect_ui, inputs=oauth_provider, outputs=oauth_result)
+                gr.Markdown("#### Generic IMAP/SMTP")
+                with gr.Row():
+                    imap_user = gr.Textbox(label="Mailbox username")
+                    imap_password = gr.Textbox(type="password", label="Provider-issued app password")
+                with gr.Row():
+                    imap_host = gr.Textbox(label="IMAP host")
+                    smtp_host = gr.Textbox(label="SMTP host")
+                    smtp_port = gr.Dropdown([465, 587], value=465, label="SMTP TLS port")
+                imap_result = gr.Markdown()
+                gr.Button("Verify and connect IMAP/SMTP").click(
+                    connect_imap_ui,
+                    inputs=[imap_user, imap_password, imap_host, smtp_host, smtp_port],
+                    outputs=imap_result,
+                )
+                gr.Markdown("#### Model-specific permissions")
+                with gr.Row():
+                    grant_provider = gr.Dropdown(
+                        ["gmail", "outlook", "google_calendar", "google_drive", "imap_smtp"],
+                        value="gmail", label="Provider",
+                    )
+                    grant_actor = gr.Dropdown(
+                        ["chat", "email_agent", "code", "research", "document", "vision",
+                         "image", "asr", "tts", "vocoder", "3d", "safety"],
+                        value="chat", label="Model / agent",
+                    )
+                with gr.Row():
+                    grant_operation = gr.Dropdown(
+                        ["read", "draft", "send", "modify", "delete"], value="read", label="Operation"
+                    )
+                    grant_scope = gr.Dropdown(
+                        ["mailbox:read", "mailbox:draft", "mailbox:send", "mailbox:modify",
+                         "mailbox:delete", "calendar:read", "calendar:modify", "calendar:delete",
+                         "drive:read", "drive:modify", "drive:delete"],
+                        value="mailbox:read", label="Exact resource scope",
+                    )
+                permission_result = gr.Markdown()
+                with gr.Row():
+                    gr.Button("Grant permission").click(
+                        connect_permission_ui,
+                        inputs=[grant_provider, grant_actor, grant_operation, grant_scope],
+                        outputs=permission_result,
+                    )
+                    gr.Button("Revoke permission").click(
+                        connect_revoke_ui,
+                        inputs=[grant_provider, grant_actor, grant_operation, grant_scope],
+                        outputs=permission_result,
+                    )
+                activity_result = gr.Markdown()
+                gr.Button("Load recent activity").click(connect_activity_ui, outputs=activity_result)
+
+            with gr.Tab("EMAIL_AGENT"):
+                gr.Markdown(
+                    "EMAIL_AGENT uses native AETHRION CHAT. Drafting never sends. "
+                    "Sending requires a separate email_agent mailbox:send permission and explicit confirmation. "
+                    "Automatic inbound replies are not enabled until provider webhooks are configured."
+                )
+                email_provider = gr.Dropdown(["gmail", "outlook"], value="gmail", label="Mailbox provider")
+                email_recipient = gr.Textbox(label="Recipient")
+                email_subject = gr.Textbox(label="Subject")
+                email_request = gr.Textbox(lines=5, label="What should the email say?")
+                email_status = gr.Markdown()
+                email_request_id = gr.Textbox(label="Draft request ID", interactive=False)
+                email_body = gr.Textbox(lines=12, label="Email draft")
+                gr.Button("Generate draft with AETHRION CHAT").click(
+                    email_agent_draft_ui,
+                    inputs=[email_provider, email_recipient, email_subject, email_request],
+                    outputs=[email_status, email_request_id, email_body],
+                )
+                email_confirm = gr.Checkbox(
+                    label="I reviewed this draft and explicitly confirm sending it", value=False
+                )
+                email_send_status = gr.Markdown()
+                gr.Button("Send confirmed draft").click(
+                    email_agent_send_ui,
+                    inputs=[email_provider, email_request_id, email_recipient,
+                            email_subject, email_body, email_confirm],
+                    outputs=email_send_status,
+                )
         with gr.Tab("Audio"):
             a=gr.Audio(sources=["microphone","upload"],type="filepath")
             text=gr.Markdown();spoken=gr.Audio(type="filepath")
@@ -773,11 +871,13 @@ with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.them
     gr.Markdown("---\nCredentials stay in Space Secrets. Uploaded project code is never executed. Training starts only from the owner-only session panel, after every data gate passes.")
 
 if __name__ == "__main__":
-    demo.queue(default_concurrency_limit=2, max_size=20).launch(
-        server_name="0.0.0.0",
-        server_port=int(os.environ.get("PORT", "7860")),
-        prevent_thread_lock=False,
-        ssr_mode=False,
-        auth=SPACE_AUTH,
-        show_error=True,
+    demo.queue(default_concurrency_limit=2, max_size=20)
+    combined_app = gr.mount_gradio_app(
+        api_app, demo, path="/", auth=SPACE_AUTH, ssr_mode=False
+    )
+    uvicorn.run(
+        combined_app,
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "7860")),
+        log_level="info",
     )
