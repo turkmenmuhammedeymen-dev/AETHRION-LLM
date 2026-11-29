@@ -9,6 +9,7 @@ from aethrion.connect import (
 )
 from aethrion.connect.contracts import (
     ConnectorAlreadyProcessing, ConnectorCredentialMissing, ConnectorPermissionDenied, ConnectorError,
+    ConnectorRateLimited,
 )
 
 
@@ -135,6 +136,19 @@ class ConnectCoreTests(unittest.TestCase):
         self.assertTrue(self.service.consume_rate_limit(
             self.bob, "fake-mail", "sender:one", limit=2, window_seconds=3600
         ))
+
+
+    def test_rate_limited_action_is_rejected_before_provider_execution(self):
+        self.service.connect_credential(self.alice, "fake-mail", {"access_token": "secret"})
+        self.service.grant(self.alice, "fake-mail", "read", "mailbox:inbox")
+        original = self.store.consume_rate_limit
+        self.store.consume_rate_limit = lambda *args, **kwargs: False
+        try:
+            with self.assertRaises(ConnectorRateLimited):
+                self.service.execute(self.alice, self.request)
+        finally:
+            self.store.consume_rate_limit = original
+        self.assertEqual(self.adapter.calls, 0)
 
     def test_disconnect_removes_only_selected_users_credential(self):
         self.service.connect_credential(self.alice, "fake-mail", {"access_token": "alice"})
