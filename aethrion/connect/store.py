@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import closing
 import secrets
 import sqlite3
 import time
@@ -52,7 +53,7 @@ class ConnectStore:
         return conn
 
     def _initialize(self) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.executescript("""
                 CREATE TABLE IF NOT EXISTS credentials (
                     user_id TEXT NOT NULL,
@@ -118,7 +119,7 @@ class ConnectStore:
         nonce = secrets.token_bytes(12)
         encrypted = self._cipher.encrypt(nonce, raw, self._aad(user_id, provider, name))
         now = time.time()
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("""
                 INSERT INTO credentials(user_id,provider,credential_name,nonce,ciphertext,created_at,updated_at)
                 VALUES(?,?,?,?,?,?,?)
@@ -127,7 +128,7 @@ class ConnectStore:
             """, (user_id, provider, name, nonce, encrypted, now, now))
 
     def get_credential(self, user_id: str, provider: str, name: str = "oauth") -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT nonce,ciphertext FROM credentials WHERE user_id=? AND provider=? AND credential_name=?",
                 (user_id, provider, name),
@@ -144,7 +145,7 @@ class ConnectStore:
         return value
 
     def delete_credential(self, user_id: str, provider: str, name: str = "oauth") -> bool:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             cur = conn.execute(
                 "DELETE FROM credentials WHERE user_id=? AND provider=? AND credential_name=?",
                 (user_id, provider, name),
@@ -155,14 +156,14 @@ class ConnectStore:
         if operation not in {"read", "draft", "send", "modify", "delete"}:
             raise ValueError("Unsupported connector operation.")
         now = time.time()
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO grants VALUES(?,?,?,?,?)",
                 (user_id, provider, operation, resource_scope, now),
             )
 
     def revoke(self, user_id: str, provider: str, operation: str, resource_scope: str) -> bool:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             cur = conn.execute(
                 "DELETE FROM grants WHERE user_id=? AND provider=? AND operation=? AND resource_scope=?",
                 (user_id, provider, operation, resource_scope),
@@ -170,7 +171,7 @@ class ConnectStore:
         return cur.rowcount > 0
 
     def has_grant(self, user_id: str, provider: str, operation: str, resource_scope: str) -> bool:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT 1 FROM grants WHERE user_id=? AND provider=? AND operation=? AND resource_scope=?",
                 (user_id, provider, operation, resource_scope),
@@ -184,7 +185,7 @@ class ConnectStore:
         # Never pass provider payloads, message bodies, OAuth tokens or secrets here.
         safe_detail = detail or {}
         rendered = json.dumps(safe_detail, ensure_ascii=False, separators=(",", ":"))[:2000]
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute(
                 "INSERT INTO audit_events(request_id,user_id,provider,operation,action,outcome,detail,created_at) VALUES(?,?,?,?,?,?,?,?)",
                 (request_id, user_id, provider, operation, action, outcome, rendered, time.time()),
@@ -192,7 +193,7 @@ class ConnectStore:
 
     def reserve_idempotency(self, user_id: str, provider: str, key: str, request_id: str) -> str:
         now = time.time()
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT status,result_json FROM idempotency WHERE user_id=? AND provider=? AND idempotency_key=?",
@@ -211,7 +212,7 @@ class ConnectStore:
     def finish_idempotency(self, user_id: str, provider: str, key: str, status: str) -> None:
         if status not in {"completed", "failed"}:
             raise ValueError("Idempotency status must be completed or failed.")
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute(
                 "UPDATE idempotency SET status=?,result_json=NULL,updated_at=? WHERE user_id=? AND provider=? AND idempotency_key=?",
                 (status, time.time(), user_id, provider, key),
@@ -220,7 +221,7 @@ class ConnectStore:
     def audit_events(self, user_id: str, limit: int = 100) -> list[dict[str, Any]]:
         if not 1 <= limit <= 500:
             raise ValueError("limit must be between 1 and 500.")
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT request_id,provider,operation,action,outcome,detail,created_at FROM audit_events WHERE user_id=? ORDER BY id DESC LIMIT ?",
                 (user_id, limit),
