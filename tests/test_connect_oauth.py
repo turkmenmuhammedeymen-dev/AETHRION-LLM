@@ -92,6 +92,17 @@ class ConnectOAuthTests(unittest.TestCase):
         self.assertEqual(calendar_query["redirect_uri"][0], self.env["AETHRION_GOOGLE_CALENDAR_REDIRECT_URI"])
         self.assertEqual(drive_query["redirect_uri"][0], self.env["AETHRION_GOOGLE_DRIVE_REDIRECT_URI"])
 
+
+    def test_public_browser_callback_completes_for_state_bound_user(self):
+        client = FakeHttpClient(self.token_payload())
+        manager = OAuthManager(self.store, environ=self.env, http_client=client)
+        _, state, _ = self.start_flow(manager, "gmail")
+        result = manager.complete_callback("gmail", state=state, code="browser-code")
+        self.assertTrue(result["connected"])
+        self.assertEqual(self.store.get_credential("alice", "gmail")["access_token"], "access-secret-value")
+        with self.assertRaises(OAuthExchangeError):
+            manager.complete_callback("gmail", state=state, code="replayed-code")
+
     def test_state_cannot_be_used_by_another_user(self):
         client = FakeHttpClient(self.token_payload())
         manager = OAuthManager(self.store, environ=self.env, http_client=client)
