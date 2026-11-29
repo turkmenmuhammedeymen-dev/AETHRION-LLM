@@ -36,6 +36,8 @@ ACTION_SCOPES = {
     ("google_drive", "get_file"): ("read", "drive:read"),
     ("google_drive", "create_folder"): ("modify", "drive:modify"),
     ("google_drive", "update_file_metadata"): ("modify", "drive:modify"),
+    ("google_drive", "upload_file"): ("modify", "drive:modify"),
+    ("google_drive", "download_file"): ("read", "drive:read"),
     ("google_drive", "delete_file"): ("delete", "drive:delete"),
 }
 
