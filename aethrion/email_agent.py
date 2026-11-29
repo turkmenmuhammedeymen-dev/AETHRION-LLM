@@ -161,8 +161,8 @@ class EmailAgent:
         knowledge_facts: Sequence[str] = DEFAULT_KNOWLEDGE,
         provider: str = "gmail",
     ) -> None:
-        if not isinstance(principal, ConnectorPrincipal):
-            raise TypeError("A trusted authenticated ConnectorPrincipal is required.")
+        if not isinstance(principal, ConnectorPrincipal) or principal.actor_id != "email_agent":
+            raise TypeError("EMAIL_AGENT requires a trusted ConnectorPrincipal with actor_id='email_agent'.")
         if not callable(generate_with_aethrion):
             raise TypeError("generate_with_aethrion must call the native AETHRION inference runtime.")
         if not own_addresses or any(not isinstance(x, str) or "@" not in x for x in own_addresses):
@@ -363,6 +363,7 @@ class EmailAgent:
                 "subject": message.subject if message.subject.lower().startswith("re:") else f"Re: {message.subject}",
                 "body_text": response,
                 "thread_id": message.thread_id,
+                "message_id": message.message_id,
                 "in_reply_to": message.message_id,
             },
             idempotency_key=f"email-agent-reply:{message.message_id}",
