@@ -129,6 +129,8 @@ class NativeModelRuntimeTests(unittest.TestCase):
             runtime.vocode_mel([[float("nan")] * 80])
         with self.assertRaises(ValueError):
             runtime.vocode_mel([[0.0] * 79])
+        with self.assertRaises(ValueError):
+            runtime.vocode_mel([[True] * 80])
 
     def test_released_local_code_checkpoint_loads_and_generates(self):
         with tempfile.TemporaryDirectory() as directory:
