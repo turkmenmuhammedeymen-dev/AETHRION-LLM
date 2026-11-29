@@ -5,8 +5,11 @@ from .registry import ConnectorRegistry
 from .service import ConnectService
 from .store import ConnectStore
 from .oauth import OAuthManager, OAuthError
+from .providers import GoogleWorkspaceAdapter, MicrosoftGraphAdapter
+from .runtime import build_connect_service
 
 __all__ = [
     "ConnectService", "ConnectStore", "ConnectorPrincipal", "ConnectorRegistry",
     "ConnectorRequest", "ConnectorResult", "Operation", "OAuthManager", "OAuthError",
+    "GoogleWorkspaceAdapter", "MicrosoftGraphAdapter", "build_connect_service",
 ]
