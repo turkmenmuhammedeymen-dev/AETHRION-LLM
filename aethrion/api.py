@@ -154,8 +154,7 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
         ):
             continue
         if capability == Capability.VOCODER and (
-            runtime.registry.status(Capability.TTS.value) != "ready"
-            or runtime.registry.status(Capability.ASR.value) != "ready"
+            runtime.registry.status(Capability.ASR.value) != "ready"
         ):
             continue
         if capability == Capability.RESEARCH:
