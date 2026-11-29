@@ -8,7 +8,7 @@ import os
 import secrets
 import time
 from typing import Any, Mapping
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from .contracts import ConnectorPrincipal
 from .store import ConnectStore
@@ -105,8 +105,15 @@ class OAuthManager:
                 f"Missing provider configuration: {config.client_id_env}, "
                 f"{config.client_secret_env}, {config.redirect_uri_env}"
             )
-        if not redirect_uri.startswith("https://") and not redirect_uri.startswith("http://localhost"):
-            raise OAuthConfigurationError("OAuth redirect URI must use HTTPS (localhost is allowed for development).")
+        parsed_redirect = urlparse(redirect_uri)
+        local_development = (
+            parsed_redirect.scheme == "http"
+            and parsed_redirect.hostname in {"localhost", "127.0.0.1"}
+        )
+        if (
+            parsed_redirect.scheme != "https" and not local_development
+        ) or not parsed_redirect.hostname or parsed_redirect.username or parsed_redirect.password or parsed_redirect.fragment:
+            raise OAuthConfigurationError("OAuth redirect URI must use HTTPS (exact localhost hosts are allowed for development).")
         return config, client_id, client_secret, redirect_uri
 
     @staticmethod
