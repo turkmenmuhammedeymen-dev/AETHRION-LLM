@@ -38,10 +38,12 @@ class ConnectOAuthTests(unittest.TestCase):
         self.env = {
             "AETHRION_GOOGLE_CLIENT_ID": "google-client",
             "AETHRION_GOOGLE_CLIENT_SECRET": "google-secret",
-            "AETHRION_GOOGLE_REDIRECT_URI": "https://aethrion.example/connect/oauth/callback/google",
+            "AETHRION_GOOGLE_GMAIL_REDIRECT_URI": "https://aethrion.example/connect/oauth/callback/gmail",
+            "AETHRION_GOOGLE_CALENDAR_REDIRECT_URI": "https://aethrion.example/connect/oauth/callback/google_calendar",
+            "AETHRION_GOOGLE_DRIVE_REDIRECT_URI": "https://aethrion.example/connect/oauth/callback/google_drive",
             "AETHRION_MICROSOFT_CLIENT_ID": "ms-client",
             "AETHRION_MICROSOFT_CLIENT_SECRET": "ms-secret",
-            "AETHRION_MICROSOFT_REDIRECT_URI": "https://aethrion.example/connect/oauth/callback/outlook",
+            "AETHRION_MICROSOFT_OUTLOOK_REDIRECT_URI": "https://aethrion.example/connect/oauth/callback/outlook",
         }
 
     def tearDown(self):
@@ -78,7 +80,17 @@ class ConnectOAuthTests(unittest.TestCase):
         self.assertEqual(credential["refresh_token"], "refresh-secret-value")
         self.assertEqual(client.calls[0][0], GOOGLE_TOKEN)
         self.assertTrue(client.calls[0][1]["code_verifier"])
-        self.assertIsNone(self.store.consume_oauth_state(state, "alice", "gmail", self.env["AETHRION_GOOGLE_REDIRECT_URI"]))
+        self.assertIsNone(self.store.consume_oauth_state(state, "alice", "gmail", self.env["AETHRION_GOOGLE_GMAIL_REDIRECT_URI"]))
+
+
+    def test_google_connectors_use_distinct_registered_callback_uris(self):
+        manager = OAuthManager(self.store, environ=self.env)
+        _, _, gmail_query = self.start_flow(manager, "gmail")
+        _, _, calendar_query = self.start_flow(manager, "google_calendar")
+        _, _, drive_query = self.start_flow(manager, "google_drive")
+        self.assertEqual(gmail_query["redirect_uri"][0], self.env["AETHRION_GOOGLE_GMAIL_REDIRECT_URI"])
+        self.assertEqual(calendar_query["redirect_uri"][0], self.env["AETHRION_GOOGLE_CALENDAR_REDIRECT_URI"])
+        self.assertEqual(drive_query["redirect_uri"][0], self.env["AETHRION_GOOGLE_DRIVE_REDIRECT_URI"])
 
     def test_state_cannot_be_used_by_another_user(self):
         client = FakeHttpClient(self.token_payload())
@@ -95,7 +107,7 @@ class ConnectOAuthTests(unittest.TestCase):
 
     def test_redirect_uri_rejects_lookalike_localhost_host(self):
         env = dict(self.env)
-        env["AETHRION_GOOGLE_REDIRECT_URI"] = "http://localhost.attacker.example/callback"
+        env["AETHRION_GOOGLE_GMAIL_REDIRECT_URI"] = "http://localhost.attacker.example/callback"
         manager = OAuthManager(self.store, environ=env)
         with self.assertRaises(OAuthConfigurationError):
             manager.start(self.principal, "gmail")
