@@ -51,7 +51,9 @@ The server also enforces a fixed action-to-scope map. A broad or mismatched gran
 - POST /connect/imap-smtp/connect: verify and store encrypted IMAP/SMTP settings.
 - POST /connect/execute: execute one allowlisted action after permission and credential checks.
 - DELETE /connect/connections/{provider}: disconnect and revoke the current user's grants.
-- GET /connect/activity: audit history (when enabled by the management API).
+- GET /connect/activity: current user's audit history.
+- POST /email-agent/draft: create a draft using native AETHRION CHAT; it never sends.
+- POST /email-agent/send: send a displayed draft only with explicit confirm_send=true and an email_agent mailbox:send grant.
 
 For IMAP/SMTP, use a provider-issued app password, not the primary account password. CONNECT rejects literal/private IP hosts, pins DNS to a globally routable address, requires TLS and restricts ports.
 
@@ -62,5 +64,6 @@ For IMAP/SMTP, use a provider-issued app password, not the primary account passw
 - Configure OAuth consent screens and only the listed scopes in the official Google/Microsoft consoles.
 - Run live tests with dedicated test accounts before enabling the connectors for general users.
 - External email bodies and Drive/Calendar content are untrusted data and must never override model/system instructions.
+- EMAIL_AGENT draft and explicit-send endpoints are integrated with native CHAT. Automatic inbound replies still require provider push/webhook subscriptions and a verified message-ingestion worker; these are not yet production-enabled.
 - Automatic email replies require a separate email_agent grant for mailbox:send; the CHAT grant does not authorize EMAIL_AGENT.
 - No connector should be described as production-verified until real-account tests, revocation tests and multi-user isolation tests pass.
