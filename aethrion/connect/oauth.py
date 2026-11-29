@@ -47,7 +47,7 @@ PROVIDERS: dict[str, OAuthProvider] = {
     "gmail": OAuthProvider(
         "gmail", GOOGLE_AUTH, GOOGLE_TOKEN,
         "AETHRION_GOOGLE_CLIENT_ID", "AETHRION_GOOGLE_CLIENT_SECRET",
-        "AETHRION_GOOGLE_REDIRECT_URI",
+        "AETHRION_GOOGLE_GMAIL_REDIRECT_URI",
         (
             "https://www.googleapis.com/auth/gmail.readonly",
             "https://www.googleapis.com/auth/gmail.compose",
@@ -58,21 +58,21 @@ PROVIDERS: dict[str, OAuthProvider] = {
     "google_calendar": OAuthProvider(
         "google_calendar", GOOGLE_AUTH, GOOGLE_TOKEN,
         "AETHRION_GOOGLE_CLIENT_ID", "AETHRION_GOOGLE_CLIENT_SECRET",
-        "AETHRION_GOOGLE_REDIRECT_URI",
+        "AETHRION_GOOGLE_GMAIL_REDIRECT_URI",
         ("https://www.googleapis.com/auth/calendar.events",),
         "google",
     ),
     "google_drive": OAuthProvider(
         "google_drive", GOOGLE_AUTH, GOOGLE_TOKEN,
         "AETHRION_GOOGLE_CLIENT_ID", "AETHRION_GOOGLE_CLIENT_SECRET",
-        "AETHRION_GOOGLE_REDIRECT_URI",
+        "AETHRION_GOOGLE_GMAIL_REDIRECT_URI",
         ("https://www.googleapis.com/auth/drive.file",),
         "google",
     ),
     "outlook": OAuthProvider(
         "outlook", MICROSOFT_AUTH, MICROSOFT_TOKEN,
         "AETHRION_MICROSOFT_CLIENT_ID", "AETHRION_MICROSOFT_CLIENT_SECRET",
-        "AETHRION_MICROSOFT_REDIRECT_URI",
+        "AETHRION_MICROSOFT_OUTLOOK_REDIRECT_URI",
         ("offline_access", "User.Read", "Mail.ReadWrite", "Mail.Send"),
         "microsoft",
     ),
