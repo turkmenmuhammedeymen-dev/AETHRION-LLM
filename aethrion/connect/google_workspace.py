@@ -37,7 +37,7 @@ def _identifier(value: Any, name: str) -> str:
 def _address(value: Any, name: str) -> str:
     value = _text(value, name, maximum=320)
     address = parseaddr(value)[1]
-    if not _EMAIL.fullmatch(address) or "\\r" in value or "\\n" in value:
+    if not _EMAIL.fullmatch(address) or "\r" in value or "\n" in value:
         raise ConnectorError(f"Invalid {name}.")
     return address
 
