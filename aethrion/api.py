@@ -524,6 +524,7 @@ class ConnectGrantRequest(BaseModel):
     provider: str = Field(min_length=1, max_length=80, pattern=r"^[a-z0-9_-]+$")
     operation: str = Field(min_length=1, max_length=20)
     resource_scope: str = Field(min_length=1, max_length=200)
+    actor_id: str = Field(default="chat", min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")
 
 
 @app.post("/connect/admin/users/{user_id}/tokens")
@@ -582,9 +583,15 @@ def connect_grant_permission(
         operation = Operation(request.operation)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Unsupported connector operation.") from exc
-    _connect_store().grant(principal.user_id, request.provider, operation.value, request.resource_scope)
+    allowed_actors = {"chat", "email_agent", "code", "research", "document", "vision",
+                      "image", "asr", "tts", "vocoder", "3d", "safety"}
+    if request.actor_id not in allowed_actors:
+        raise HTTPException(status_code=400, detail="Unknown model or agent identity.")
+    _connect_store().grant(
+        principal.user_id, request.provider, operation.value, request.resource_scope, request.actor_id
+    )
     return {"granted": True, "provider": request.provider, "operation": operation.value,
-            "resource_scope": request.resource_scope}
+            "resource_scope": request.resource_scope, "actor_id": request.actor_id}
 
 
 @app.delete("/connect/permissions")
@@ -592,15 +599,26 @@ def connect_revoke_permission(
     provider: str = Query(min_length=1, max_length=80),
     operation: str = Query(min_length=1, max_length=20),
     resource_scope: str = Query(min_length=1, max_length=200),
+    actor_id: str = Query(default="chat", min_length=1, max_length=64),
     principal: ConnectorPrincipal = Depends(_connect_principal),
 ):
     try:
         selected = Operation(operation)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Unsupported connector operation.") from exc
-    revoked = _connect_store().revoke(principal.user_id, provider, selected.value, resource_scope)
-    return {"revoked": revoked}
+    allowed_actors = {"chat", "email_agent", "code", "research", "document", "vision",
+                      "image", "asr", "tts", "vocoder", "3d", "safety"}
+    if actor_id not in allowed_actors:
+        raise HTTPException(status_code=400, detail="Unknown model or agent identity.")
+    revoked = _connect_store().revoke(principal.user_id, provider, selected.value, resource_scope, actor_id)
+    return {"revoked": revoked, "actor_id": actor_id}
 
+
+
+
+@app.get("/connect/permissions")
+def connect_list_permissions(principal: ConnectorPrincipal = Depends(_connect_principal)):
+    return {"permissions": _connect_store().list_grants(principal.user_id)}
 
 
 @app.get("/connect/providers")
