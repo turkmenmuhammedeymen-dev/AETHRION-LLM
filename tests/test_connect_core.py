@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,7 @@ from aethrion.connect import (
 )
 from aethrion.connect.contracts import (
     ConnectorAlreadyProcessing, ConnectorCredentialMissing, ConnectorPermissionDenied, ConnectorError,
+    ConnectorRateLimited,
 )
 
 
@@ -89,6 +91,37 @@ class ConnectCoreTests(unittest.TestCase):
         with self.assertRaises(ConnectorError):
             self.service.execute(self.alice, self.request)
 
+
+    def test_connector_grants_are_isolated_by_model_and_agent(self):
+        self.service.connect_credential(self.alice, "fake-mail", {"access_token": "secret"})
+        self.service.grant(self.alice, "fake-mail", "read", "mailbox:inbox")
+        email_agent = ConnectorPrincipal("alice", actor_id="email_agent")
+        with self.assertRaises(ConnectorPermissionDenied):
+            self.service.execute(email_agent, self.request)
+        self.service.grant(email_agent, "fake-mail", "read", "mailbox:inbox")
+        result = self.service.execute(email_agent, ConnectorRequest(
+            provider="fake-mail", operation=Operation.READ, action="list_messages",
+            resource_scope="mailbox:inbox", payload={}, idempotency_key="email-agent-read",
+        ))
+        self.assertEqual(result.data["owner"], "alice")
+        self.assertTrue(self.store.has_grant("alice", "fake-mail", "read", "mailbox:inbox", "email_agent"))
+
+    def test_legacy_grants_migrate_to_chat_only(self):
+        path = Path(self.tmp.name) / "legacy.sqlite3"
+        with sqlite3.connect(path) as conn:
+            conn.execute(
+                "CREATE TABLE grants (user_id TEXT NOT NULL, provider TEXT NOT NULL, "
+                "operation TEXT NOT NULL, resource_scope TEXT NOT NULL, granted_at REAL NOT NULL, "
+                "PRIMARY KEY(user_id,provider,operation,resource_scope))"
+            )
+            conn.execute(
+                "INSERT INTO grants VALUES(?,?,?,?,?)",
+                ("alice", "gmail", "read", "mailbox:read", 1.0),
+            )
+        migrated = ConnectStore(path, b"m" * 32)
+        self.assertTrue(migrated.has_grant("alice", "gmail", "read", "mailbox:read", "chat"))
+        self.assertFalse(migrated.has_grant("alice", "gmail", "read", "mailbox:read", "email_agent"))
+
     def test_rate_limits_are_persistent_and_scoped_per_user_and_bucket(self):
         for _ in range(2):
             self.assertTrue(self.service.consume_rate_limit(
@@ -103,6 +136,19 @@ class ConnectCoreTests(unittest.TestCase):
         self.assertTrue(self.service.consume_rate_limit(
             self.bob, "fake-mail", "sender:one", limit=2, window_seconds=3600
         ))
+
+
+    def test_rate_limited_action_is_rejected_before_provider_execution(self):
+        self.service.connect_credential(self.alice, "fake-mail", {"access_token": "secret"})
+        self.service.grant(self.alice, "fake-mail", "read", "mailbox:inbox")
+        original = self.store.consume_rate_limit
+        self.store.consume_rate_limit = lambda *args, **kwargs: False
+        try:
+            with self.assertRaises(ConnectorRateLimited):
+                self.service.execute(self.alice, self.request)
+        finally:
+            self.store.consume_rate_limit = original
+        self.assertEqual(self.adapter.calls, 0)
 
     def test_disconnect_removes_only_selected_users_credential(self):
         self.service.connect_credential(self.alice, "fake-mail", {"access_token": "alice"})
