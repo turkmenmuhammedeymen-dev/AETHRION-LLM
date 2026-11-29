@@ -2,6 +2,8 @@
 from __future__ import annotations
 import os
 import base64
+import hmac
+import json
 import tempfile
 import math
 from pathlib import Path
@@ -12,10 +14,12 @@ from aethrion.native_runtime import NativeModelRuntime
 from aethrion.workspace_agent import ProjectWorkspaceAgent, WorkspaceError, read_project_zip
 from aethrion.document_tools import create_document,extract_document_text,DocumentError
 from aethrion.security import require_api_token
+from aethrion.connect import ConnectStore, ConnectorPrincipal, Operation
+from aethrion.connect.identity import ConnectIdentityStore
 from aethrion import openai_compat
 from fastapi.responses import JSONResponse
 from aethrion.visual_safety import require_visual_output_allow, VisualSafetyError
-from fastapi import UploadFile,File,Form,Response,Depends
+from fastapi import UploadFile,File,Form,Response,Depends,Header,Query
 try:
     from fastapi import FastAPI,HTTPException
     from pydantic import BaseModel,Field
@@ -482,3 +486,128 @@ async def workspace_propose(file:UploadFile=File(...),task:str=Form(...,max_leng
         raise HTTPException(status_code=400,detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=422,detail=f"Native project review failed: {type(exc).__name__}") from exc
+
+
+# AETHRION CONNECT identity and user-scoped permission management.
+# These routes use per-user CONNECT tokens, never the shared model API token.
+def _connect_principal(authorization: str | None = Header(default=None, alias="Authorization")) -> ConnectorPrincipal:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="AETHRION CONNECT bearer token required.")
+    token = authorization[7:].strip()
+    try:
+        principal = ConnectIdentityStore.from_environment().authenticate(token)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="CONNECT identity storage is unavailable.") from exc
+    if principal is None:
+        raise HTTPException(status_code=401, detail="Invalid or revoked AETHRION CONNECT token.")
+    return principal
+
+
+def _connect_store() -> ConnectStore:
+    try:
+        return ConnectStore.from_environment()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="CONNECT encrypted storage is not configured.") from exc
+
+
+class ConnectTokenIssueRequest(BaseModel):
+    label: str = Field(default="default", min_length=1, max_length=100)
+
+
+class ConnectGrantRequest(BaseModel):
+    provider: str = Field(min_length=1, max_length=80, pattern=r"^[a-z0-9_-]+$")
+    operation: str = Field(min_length=1, max_length=20)
+    resource_scope: str = Field(min_length=1, max_length=200)
+
+
+@app.post("/connect/admin/users/{user_id}/tokens")
+def connect_issue_user_token(
+    user_id: str,
+    request: ConnectTokenIssueRequest,
+    x_aethrion_connect_admin: str | None = Header(default=None, alias="X-AETHRION-CONNECT-ADMIN"),
+):
+    expected = os.environ.get("AETHRION_CONNECT_ADMIN_TOKEN", "")
+    if not expected or not x_aethrion_connect_admin or not hmac.compare_digest(expected, x_aethrion_connect_admin):
+        raise HTTPException(status_code=403, detail="CONNECT administrator authorization required.")
+    try:
+        token_id, token = ConnectIdentityStore.from_environment().issue_token(user_id, request.label)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="CONNECT identity storage is unavailable.") from exc
+    return Response(
+        content=json.dumps({
+            "token_id": token_id,
+            "token": token,
+            "warning": "This token is shown once. Store it in a password manager; it cannot be retrieved later.",
+        }),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
+@app.get("/connect/identity")
+def connect_identity(principal: ConnectorPrincipal = Depends(_connect_principal)):
+    return {"user_id": principal.user_id, "authentication": "per_user_bearer_token"}
+
+
+@app.get("/connect/tokens")
+def connect_list_tokens(principal: ConnectorPrincipal = Depends(_connect_principal)):
+    return {"tokens": ConnectIdentityStore.from_environment().list_tokens(principal.user_id)}
+
+
+@app.delete("/connect/tokens/{token_id}")
+def connect_revoke_token(token_id: str, principal: ConnectorPrincipal = Depends(_connect_principal)):
+    revoked = ConnectIdentityStore.from_environment().revoke_token(principal.user_id, token_id)
+    return {"revoked": revoked}
+
+
+@app.get("/connect/permissions")
+def connect_list_permissions(principal: ConnectorPrincipal = Depends(_connect_principal)):
+    return {"permissions": _connect_store().list_grants(principal.user_id)}
+
+
+@app.post("/connect/permissions")
+def connect_grant_permission(
+    request: ConnectGrantRequest,
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    try:
+        operation = Operation(request.operation)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Unsupported connector operation.") from exc
+    _connect_store().grant(principal.user_id, request.provider, operation.value, request.resource_scope)
+    return {"granted": True, "provider": request.provider, "operation": operation.value,
+            "resource_scope": request.resource_scope}
+
+
+@app.delete("/connect/permissions")
+def connect_revoke_permission(
+    provider: str = Query(min_length=1, max_length=80),
+    operation: str = Query(min_length=1, max_length=20),
+    resource_scope: str = Query(min_length=1, max_length=200),
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    try:
+        selected = Operation(operation)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Unsupported connector operation.") from exc
+    revoked = _connect_store().revoke(principal.user_id, provider, selected.value, resource_scope)
+    return {"revoked": revoked}
+
+
+@app.get("/connect/status")
+def connect_status():
+    try:
+        store = ConnectStore.from_environment()
+        configured = True
+    except Exception:
+        configured = False
+    return {
+        "service": "AETHRION CONNECT",
+        "status": "core_storage_ready" if configured else "configuration_required",
+        "available_providers": [],
+        "planned_providers": ["gmail", "outlook", "imap_smtp", "google_calendar", "google_drive"],
+        "provider_execution_enabled": False,
+        "note": "OAuth and provider adapters are not yet installed.",
+    }

@@ -295,16 +295,33 @@ class ApiHttpIntegrationTests(unittest.TestCase):
 
         api_routes = [route for route in api.app.routes if isinstance(route, APIRoute)]
         self.assertGreater(len(api_routes), 1)
+        connect_managed = {
+            "/connect/status",
+            "/connect/admin/users/{user_id}/tokens",
+            "/connect/identity",
+            "/connect/tokens",
+            "/connect/tokens/{token_id}",
+            "/connect/permissions",
+        }
         unprotected = sorted(
             route.path
             for route in api_routes
-            if route.path != "/health"
+            if route.path not in {"/health", *connect_managed}
             and not any(
                 dependency.call is require_api_token
                 for dependency in route.dependant.dependencies
             )
         )
         self.assertEqual(unprotected, [])
+
+    def test_connect_routes_use_their_dedicated_identity_and_admin_auth(self):
+        self.assertEqual(self.client.get("/connect/identity").status_code, 401)
+        self.assertEqual(self.client.get("/connect/status").status_code, 200)
+        response = self.client.post(
+            "/connect/admin/users/alice/tokens",
+            json={"label": "test"},
+        )
+        self.assertEqual(response.status_code, 403)
 
     def test_protected_routes_fail_closed_when_server_token_is_unset(self):
         for configured_token in ("", "   "):
