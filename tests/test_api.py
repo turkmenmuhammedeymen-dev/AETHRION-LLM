@@ -303,6 +303,7 @@ class ApiHttpIntegrationTests(unittest.TestCase):
             "/connect/tokens/{token_id}",
             "/connect/permissions",
             "/connect/execute",
+            "/connect/imap-smtp/connect",
             "/connect/providers",
             "/connect/oauth/{provider}/start",
             "/connect/oauth/callback/{provider}",
