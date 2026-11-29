@@ -6,6 +6,7 @@ import hmac
 import json
 import tempfile
 import math
+import uuid
 from pathlib import Path
 from typing import Any
 from aethrion.routing import Capability,CapabilityRequest,CapabilityRouter,CapabilityUnavailable
@@ -832,7 +833,7 @@ def email_agent_draft(
     try:
         agent = _email_agent_for(principal, request.provider)
         result = agent.draft_outgoing(
-            request_id=__import__("uuid").uuid4().hex,
+            request_id=uuid.uuid4().hex,
             recipient=request.recipient,
             subject=request.subject,
             user_request=request.user_request,
