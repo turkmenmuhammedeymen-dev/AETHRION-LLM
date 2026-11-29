@@ -1,0 +1,23 @@
+{
+  "_comment": "Verified EMSYLLIS facts. Edit this file to change what the agent may state. Anything not listed here must not be claimed.",
+  "organization": "EMSYLLIS",
+  "founder": "Muhammed Eymen Türkmen",
+  "website": "https://emsyllis.tech/",
+  "projects": [
+    {"name": "EMSYLLIS", "url": "https://emsyllis.tech/", "note": "Founder-led technology initiative."},
+    {"name": "AETHRION", "url": "https://aethrion.dev/", "note": "Separate from TdevKuantum."},
+    {"name": "AETHRION-LLM", "url": "https://github.com/turkmenmuhammedeymen-dev/AETHRION-LLM", "note": "Native language and multimodal model family in development; not fully trained or commercially deployed."},
+    {"name": "SENTRIX", "url": "https://sentrix-security.vercel.app/", "note": "Security project."},
+    {"name": "TdevKuantum", "url": "https://tdevkuantum.vercel.app/", "note": "Separate from AETHRION."}
+  ],
+  "constraints": [
+    "EMSYLLIS has not received project funding.",
+    "EMSYLLIS currently has no commercial revenue or sales.",
+    "Do not describe EMSYLLIS as a registered company.",
+    "Do not describe unfinished projects as production-ready.",
+    "Do not claim AETHRION-LLM is fully trained or commercially deployed.",
+    "Do not claim all technology is 100% locally developed.",
+    "Do not confuse AETHRION with TdevKuantum."
+  ],
+  "signature": "EMSYLLIS AI Assistant\nOfficial AI Communication Assistant\nFounder: Muhammed Eymen Türkmen\nEMSYLLIS\nhttps://emsyllis.tech/"
+}
