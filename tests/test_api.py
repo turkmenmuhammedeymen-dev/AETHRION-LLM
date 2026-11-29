@@ -302,6 +302,11 @@ class ApiHttpIntegrationTests(unittest.TestCase):
             "/connect/tokens",
             "/connect/tokens/{token_id}",
             "/connect/permissions",
+            "/connect/providers",
+            "/connect/oauth/{provider}/start",
+            "/connect/oauth/callback/{provider}",
+            "/connect/connections",
+            "/connect/connections/{provider}",
         }
         unprotected = sorted(
             route.path
@@ -322,6 +327,15 @@ class ApiHttpIntegrationTests(unittest.TestCase):
             json={"label": "test"},
         )
         self.assertEqual(response.status_code, 403)
+
+
+    def test_connect_oauth_routes_require_user_identity_or_one_time_state(self):
+        self.assertEqual(self.client.get("/connect/providers").status_code, 200)
+        self.assertEqual(self.client.post("/connect/oauth/gmail/start").status_code, 401)
+        self.assertEqual(self.client.get(
+            "/connect/oauth/callback/gmail",
+            params={"state": "invalid-state-value-123456", "code": "fake-code"},
+        ).status_code, 503)
 
     def test_protected_routes_fail_closed_when_server_token_is_unset(self):
         for configured_token in ("", "   "):
