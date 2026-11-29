@@ -85,6 +85,16 @@ class ConnectStore:
                     detail TEXT NOT NULL,
                     created_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS oauth_states (
+                    state_hash TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    redirect_uri TEXT NOT NULL,
+                    verifier_nonce BLOB NOT NULL,
+                    verifier_ciphertext BLOB NOT NULL,
+                    expires_at REAL NOT NULL,
+                    created_at REAL NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS rate_limits (
                     user_id TEXT NOT NULL,
                     provider TEXT NOT NULL,
@@ -207,6 +217,50 @@ class ConnectStore:
                 "INSERT INTO audit_events(request_id,user_id,provider,operation,action,outcome,detail,created_at) VALUES(?,?,?,?,?,?,?,?)",
                 (request_id, user_id, provider, operation, action, outcome, rendered, time.time()),
             )
+
+    def create_oauth_state(
+        self, user_id: str, provider: str, redirect_uri: str, verifier: str, *, ttl_seconds: int = 600
+    ) -> str:
+        if not all(isinstance(value, str) and value.strip() for value in (user_id, provider, redirect_uri, verifier)):
+            raise ValueError("OAuth user, provider, redirect URI and PKCE verifier are required.")
+        if type(ttl_seconds) is not int or not 60 <= ttl_seconds <= 900:
+            raise ValueError("OAuth state TTL must be between 60 and 900 seconds.")
+        import hashlib
+        state = secrets.token_urlsafe(32)
+        state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
+        nonce = secrets.token_bytes(12)
+        aad = ("aethrion-connect-oauth-v1\0" + state_hash + "\0" + user_id + "\0" + provider).encode("utf-8")
+        encrypted = self._cipher.encrypt(nonce, verifier.encode("utf-8"), aad)
+        now = time.time()
+        with closing(self._connect()) as conn:
+            conn.execute(
+                "INSERT INTO oauth_states VALUES(?,?,?,?,?,?,?,?)",
+                (state_hash, user_id, provider, redirect_uri, nonce, encrypted, now + ttl_seconds, now),
+            )
+        return state
+
+    def consume_oauth_state(
+        self, state: str, user_id: str, provider: str, redirect_uri: str
+    ) -> str | None:
+        if not isinstance(state, str) or not state or len(state) > 500:
+            return None
+        import hashlib
+        state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM oauth_states WHERE state_hash=?", (state_hash,)).fetchone()
+            conn.execute("DELETE FROM oauth_states WHERE state_hash=?", (state_hash,))
+            conn.execute("DELETE FROM oauth_states WHERE expires_at<=?", (time.time(),))
+            conn.execute("COMMIT")
+        if row is None or row["expires_at"] <= time.time():
+            return None
+        if row["user_id"] != user_id or row["provider"] != provider or row["redirect_uri"] != redirect_uri:
+            return None
+        aad = ("aethrion-connect-oauth-v1\0" + state_hash + "\0" + user_id + "\0" + provider).encode("utf-8")
+        try:
+            return self._cipher.decrypt(row["verifier_nonce"], row["verifier_ciphertext"], aad).decode("utf-8")
+        except Exception as exc:
+            raise ConnectStoreError("OAuth PKCE verifier authentication failed.") from exc
 
     def consume_rate_limit(
         self, user_id: str, provider: str, bucket_key: str, *, limit: int, window_seconds: int
