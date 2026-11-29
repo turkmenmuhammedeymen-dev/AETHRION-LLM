@@ -19,6 +19,7 @@ from aethrion.connect.identity import ConnectIdentityStore
 from aethrion.connect.oauth import OAuthManager, OAuthError
 from aethrion.connect.runtime import build_connect_service
 from aethrion.connect.imap_smtp import IMAPSMTPAdapter
+from aethrion.email_agent import EmailAgent, AETHRIONModelUnavailable
 from aethrion.connect.contracts import (
     ConnectorAlreadyProcessing, ConnectorCredentialExpired, ConnectorCredentialMissing,
     ConnectorError, ConnectorPermissionDenied, ConnectorRateLimited, ConnectorRequest, Operation,
@@ -537,6 +538,23 @@ class IMAPSMTPConnectRequest(BaseModel):
     smtp_port: int = Field(default=465, ge=465, le=587)
 
 
+class EmailAgentDraftRequest(BaseModel):
+    provider: str = Field(default="gmail", pattern=r"^(gmail|outlook)$")
+    recipient: str = Field(min_length=3, max_length=320)
+    subject: str = Field(min_length=1, max_length=998)
+    user_request: str = Field(min_length=1, max_length=20_000)
+    thread_context: str = Field(default="", max_length=12_000)
+
+
+class EmailAgentSendRequest(BaseModel):
+    provider: str = Field(default="gmail", pattern=r"^(gmail|outlook)$")
+    request_id: str = Field(min_length=1, max_length=200)
+    recipient: str = Field(min_length=3, max_length=320)
+    subject: str = Field(min_length=1, max_length=998)
+    body: str = Field(min_length=1, max_length=20_000)
+    confirm_send: bool = False
+
+
 @app.post("/connect/admin/users/{user_id}/tokens")
 def connect_issue_user_token(
     user_id: str,
@@ -768,6 +786,104 @@ def connect_disconnect(
         raise HTTPException(status_code=503, detail=f"CONNECT disconnect failed: {type(exc).__name__}") from exc
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
+
+
+
+def _email_agent_for(principal: ConnectorPrincipal, provider: str) -> EmailAgent:
+    own_addresses = [
+        address.strip()
+        for address in os.environ.get("AETHRION_EMAIL_AGENT_OWN_ADDRESSES", "").split(",")
+        if address.strip()
+    ]
+    runtime = providers.get("runtime") if isinstance(providers, dict) else None
+    if runtime is None or "chat" not in router.available():
+        raise HTTPException(status_code=503, detail="AETHRION CHAT is not trained/released for EMAIL_AGENT generation.")
+    if not own_addresses:
+        raise HTTPException(status_code=503, detail="EMAIL_AGENT sender mailbox addresses are not configured.")
+    agent_principal = ConnectorPrincipal(principal.user_id, actor_id="email_agent")
+
+    def generate(prompt: str) -> str:
+        try:
+            output = runtime.generate_text(
+                "chat", prompt, max_new_tokens=512, temperature=0.35, top_k=40, top_p=0.9
+            )
+        except Exception as exc:
+            raise AETHRIONModelUnavailable("Native AETHRION CHAT inference failed.") from exc
+        text = output.get("text") if isinstance(output, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            raise AETHRIONModelUnavailable("Native AETHRION CHAT returned no email text.")
+        return text
+
+    return EmailAgent(
+        connect=build_connect_service(),
+        principal=agent_principal,
+        generate_with_aethrion=generate,
+        own_addresses=own_addresses,
+        provider=provider,
+    )
+
+
+@app.post("/email-agent/draft")
+def email_agent_draft(
+    request: EmailAgentDraftRequest,
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    """Generate an email draft with native CHAT; this endpoint never sends it."""
+    try:
+        agent = _email_agent_for(principal, request.provider)
+        result = agent.draft_outgoing(
+            request_id=__import__("uuid").uuid4().hex,
+            recipient=request.recipient,
+            subject=request.subject,
+            user_request=request.user_request,
+            thread_context=request.thread_context,
+        )
+    except HTTPException:
+        raise
+    except AETHRIONModelUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Native AETHRION CHAT is unavailable.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"EMAIL_AGENT draft failed: {type(exc).__name__}") from exc
+    if result.status != "draft_created":
+        raise HTTPException(status_code=422, detail=result.reason or result.status)
+    return JSONResponse(
+        {"status": result.status, "request_id": result.message_id, "provider": request.provider,
+         "recipient": request.recipient, "subject": request.subject, "body": result.response,
+         "sent": False},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/email-agent/send")
+def email_agent_send(
+    request: EmailAgentSendRequest,
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    """Send only when the authenticated user explicitly confirms the displayed draft."""
+    if request.confirm_send is not True:
+        raise HTTPException(status_code=409, detail="Explicit user confirmation is required to send this email.")
+    try:
+        agent = _email_agent_for(principal, request.provider)
+        result = agent.send_outgoing_draft(
+            request_id=request.request_id,
+            recipient=request.recipient,
+            subject=request.subject,
+            body=request.body,
+            explicit_user_send=True,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"EMAIL_AGENT send failed: {type(exc).__name__}") from exc
+    if result.status == "permission_required":
+        raise HTTPException(status_code=403, detail=result.reason)
+    if result.status != "sent":
+        raise HTTPException(status_code=502, detail=result.reason or result.status)
+    return JSONResponse(
+        {"status": "sent", "provider": request.provider, "request_id": request.request_id,
+         "recipient": request.recipient},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.post("/connect/execute")
