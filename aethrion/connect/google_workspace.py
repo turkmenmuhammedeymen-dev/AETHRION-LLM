@@ -9,6 +9,7 @@ import base64
 from email.message import EmailMessage
 import json
 import re
+import secrets
 from typing import Any, Mapping
 from urllib.parse import quote
 
@@ -272,13 +273,13 @@ class GoogleWorkspaceAdapter:
             if payload.get("parent_id"):
                 metadata["parents"] = [_identifier(payload["parent_id"], "parent_id")]
             boundary = "aethrion_connect_" + base64.urlsafe_b64encode(
-                __import__("secrets").token_bytes(12)
+                secrets.token_bytes(12)
             ).decode("ascii").rstrip("=")
             body = (
-                f"--{boundary}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n"
+                f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
                 + json.dumps(metadata, ensure_ascii=False)
-                + f"\\r\\n--{boundary}\\r\\nContent-Type: {mime_type}\\r\\n\\r\\n"
-            ).encode("utf-8") + content_bytes + f"\\r\\n--{boundary}--".encode("ascii")
+                + f"\r\n--{boundary}\r\nContent-Type: {mime_type}\r\n\r\n"
+            ).encode("utf-8") + content_bytes + f"\r\n--{boundary}--".encode("ascii")
             return self.http.request(
                 "POST", "https://www.googleapis.com/upload/drive/v3/files",
                 token=token, params={"uploadType": "multipart"},
