@@ -103,7 +103,7 @@ def _normalized_headers(headers: Mapping[str, str]) -> dict[str, str]:
 
 def _suppression_reason(message: EmailMessage, own_addresses: Sequence[str]) -> str | None:
     headers = _normalized_headers(message.headers)
-    sender = message.from_address.strip().lower()
+    sender = parseaddr(message.from_address)[1].strip().lower()
     if sender in {x.strip().lower() for x in own_addresses if x.strip()}:
         return "self_message"
     if headers.get("auto-submitted", "").lower() not in {"", "no"}:
@@ -171,7 +171,7 @@ class EmailAgent:
         self.connect = connect
         self.principal = principal
         self.generate = generate_with_aethrion
-        self.own_addresses = tuple(x.strip().lower() for x in own_addresses)
+        self.own_addresses = tuple(parseaddr(x)[1].strip().lower() for x in own_addresses)
         self.knowledge_facts = tuple(knowledge_facts)
         self.provider = provider
 
@@ -240,8 +240,8 @@ class EmailAgent:
             raise ValueError("A request ID, recipient and non-empty draft body are required.")
         if not isinstance(subject, str) or not subject.strip() or len(subject) > 2000 or "\\r" in subject or "\\n" in subject:
             raise ValueError("A single-line subject is required.")
-        if _SECRET_RE.search(body):
-            return EmailAgentResult("review_required", request_id, "", reason="Draft contains credential-like content.")
+        if _RESTRICTED_RE.search(subject + "\\n" + body) or _SECRET_RE.search(body):
+            return EmailAgentResult("review_required", request_id, "", reason="Draft contains a legal, financial, sensitive-data or credential-related commitment.")
         request = ConnectorRequest(
             provider=self.provider, operation=Operation.SEND, action="send_message",
             resource_scope="mailbox:send",
