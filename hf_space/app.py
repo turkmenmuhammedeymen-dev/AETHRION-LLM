@@ -1,9 +1,12 @@
-import os, base64, tempfile
+import os, base64, tempfile, json, uuid
 import spaces
 from pathlib import Path
 import gradio as gr
+import uvicorn
 from fastapi import HTTPException
-from aethrion.api import build_router, get_native_model_statuses, _require_safety_allow_http, _require_safety_allow_chunks_http
+from aethrion.api import app as api_app, build_router, get_native_model_statuses, _require_safety_allow_http, _require_safety_allow_chunks_http
+from aethrion.connect import ConnectorPrincipal, Operation, OAuthManager, ConnectStore, build_connect_service, IMAPSMTPAdapter
+from aethrion.email_agent import EmailAgent, AETHRIONModelUnavailable
 from aethrion.document_tools import create_document, extract_document_text, replace_document_text
 from aethrion.routing import Capability, CapabilityRequest, CapabilityUnavailable
 from aethrion.workspace_agent import MAX_ARCHIVE_BYTES, ProjectWorkspaceAgent, WorkspaceError, read_project_zip
@@ -26,6 +29,138 @@ SPACE_AUTH_ENABLED = SPACE_AUTH is not None
 REMOTE_PROVIDERS_ENABLED = False
 router, providers = build_router(allow_remote_providers=False, allow_local_model=SPACE_AUTH_ENABLED)
 audio = None
+
+
+
+def _connect_principal(request, actor_id="chat"):
+    username = getattr(request, "username", None) if request is not None else None
+    if not SPACE_AUTH_ENABLED or not isinstance(username, str) or not username.strip():
+        raise RuntimeError("CONNECT requires an authenticated Space user.")
+    return ConnectorPrincipal(username.strip(), actor_id=actor_id)
+
+
+def connect_status_ui(request: gr.Request):
+    try:
+        principal = _connect_principal(request)
+        service = build_connect_service()
+        store = service.store
+        providers_list = list(service.registry.available())
+        lines = ["### CONNECT status", f"- User scope: {principal.user_id}",
+                 "- Installed adapters: " + ", ".join(providers_list)]
+        for provider in providers_list:
+            stored = store.get_credential(principal.user_id, provider, "oauth") is not None
+            lines.append(f"- {provider}: {'credential stored' if stored else 'not connected'}")
+        grants = store.list_grants(principal.user_id)
+        lines.append(f"- Actor-scoped permissions: {len(grants)}")
+        for item in grants:
+            lines.append(f"  - {item['actor_id']} · {item['provider']} · {item['operation']} · {item['resource_scope']}")
+        return "\n".join(lines)
+    except Exception as exc:
+        return f"CONNECT is not configured: {type(exc).__name__}"
+
+
+def connect_oauth_ui(provider, request: gr.Request):
+    try:
+        principal = _connect_principal(request)
+        result = OAuthManager(ConnectStore.from_environment()).start(principal, provider)
+        return f"[Connect {provider} account]({result['authorization_url']})"
+    except Exception as exc:
+        return f"OAuth setup failed: {type(exc).__name__}"
+
+
+def connect_disconnect_ui(provider, request: gr.Request):
+    try:
+        principal = _connect_principal(request)
+        result = OAuthManager(ConnectStore.from_environment()).disconnect(principal, provider)
+        return f"Disconnected {provider}; local grants revoked: {result.get('grants_revoked', 0)}"
+    except Exception as exc:
+        return f"Disconnect failed: {type(exc).__name__}"
+
+
+def connect_permission_ui(provider, actor_id, operation, scope, request: gr.Request):
+    try:
+        principal = _connect_principal(request, actor_id=actor_id)
+        build_connect_service().grant(principal, provider, operation, scope)
+        return f"Granted {actor_id}: {provider} / {operation} / {scope}"
+    except Exception as exc:
+        return f"Permission update failed: {type(exc).__name__}"
+
+
+def connect_revoke_ui(provider, actor_id, operation, scope, request: gr.Request):
+    try:
+        principal = _connect_principal(request, actor_id=actor_id)
+        revoked = build_connect_service().revoke(principal, provider, operation, scope)
+        return "Permission revoked." if revoked else "No matching permission was found."
+    except Exception as exc:
+        return f"Permission revoke failed: {type(exc).__name__}"
+
+
+def connect_imap_ui(username, password, imap_host, smtp_host, smtp_port, request: gr.Request):
+    principal = _connect_principal(request)
+    credential = {"username": username, "password": password, "imap_host": imap_host,
+                  "imap_port": 993, "smtp_host": smtp_host, "smtp_port": int(smtp_port)}
+    store = ConnectStore.from_environment()
+    adapter = IMAPSMTPAdapter()
+    try:
+        adapter._config(credential)
+        store.put_credential(principal.user_id, "imap_smtp", "oauth", credential)
+        adapter.execute(operation=Operation.READ, action="verify_connection", payload={},
+                        credential=credential, user_id=principal.user_id)
+        return "IMAP/SMTP verified. Credentials are encrypted in CONNECT."
+    except Exception as exc:
+        store.delete_credential(principal.user_id, "imap_smtp")
+        return f"IMAP/SMTP connection failed: {type(exc).__name__}"
+
+
+def connect_activity_ui(request: gr.Request):
+    try:
+        principal = _connect_principal(request)
+        events = ConnectStore.from_environment().audit_events(principal.user_id, limit=100)
+        return "### Recent CONNECT activity\n\n" + json.dumps(events, ensure_ascii=False, indent=2)[:12000]
+    except Exception as exc:
+        return f"Activity unavailable: {type(exc).__name__}"
+
+
+def _build_space_email_agent(request, provider):
+    principal = _connect_principal(request, actor_id="email_agent")
+    own_addresses = [v.strip() for v in os.environ.get("AETHRION_EMAIL_AGENT_OWN_ADDRESSES", "").split(",") if v.strip()]
+    runtime = providers.get("runtime")
+    if runtime is None or "chat" not in router.available():
+        raise AETHRIONModelUnavailable("CHAT and SAFE are not both ready.")
+    if not own_addresses:
+        raise RuntimeError("AETHRION_EMAIL_AGENT_OWN_ADDRESSES is not configured.")
+
+    def generate(prompt):
+        result = runtime.generate_text("chat", prompt, max_new_tokens=512, temperature=0.35, top_k=40, top_p=0.9)
+        text = result.get("text") if isinstance(result, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            raise AETHRIONModelUnavailable("Native CHAT returned no email draft.")
+        return text
+
+    return EmailAgent(connect=build_connect_service(), principal=principal,
+                      generate_with_aethrion=generate, own_addresses=own_addresses, provider=provider)
+
+
+def email_agent_draft_ui(provider, recipient, subject, user_request, request: gr.Request):
+    try:
+        result = _build_space_email_agent(request, provider).draft_outgoing(
+            request_id=uuid.uuid4().hex, recipient=recipient, subject=subject, user_request=user_request)
+        if result.status != "draft_created":
+            return result.reason or result.status, "", ""
+        return "Draft ready. Nothing has been sent.", result.message_id, result.response
+    except Exception as exc:
+        return f"EMAIL_AGENT unavailable: {type(exc).__name__}", "", ""
+
+
+def email_agent_send_ui(provider, request_id, recipient, subject, body, confirm, request: gr.Request):
+    if confirm is not True:
+        return "Check the confirmation box before sending."
+    try:
+        result = _build_space_email_agent(request, provider).send_outgoing_draft(
+            request_id=request_id, recipient=recipient, subject=subject, body=body, explicit_user_send=True)
+        return "Email sent." if result.status == "sent" else (result.reason or result.status)
+    except Exception as exc:
+        return f"EMAIL_AGENT send failed: {type(exc).__name__}"
 
 
 def _remote_disabled_message():
