@@ -5,6 +5,25 @@ on:
     workflows: ["aethrion"]
     types: [completed]
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Choose one specialist or all ten. CHAT is trained separately."
+        required: true
+        default: all-specialists
+        type: choice
+        options:
+          - all-specialists
+          - code
+          - research
+          - safety
+          - vision
+          - image
+          - asr
+          - tts
+          - vocoder
+          - 3d
+          - document
 
 permissions:
   contents: read
@@ -16,19 +35,23 @@ concurrency:
 jobs:
   train-specialists:
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      contains(github.event.workflow_run.head_commit.message, '[train-specialists]')
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        contains(github.event.workflow_run.head_commit.message, '[train-specialists]')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      MODEL_SELECTION: ${{ inputs.model || 'all-specialists' }}
     steps:
       - name: Check out the exact CI-verified source revision
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -37,17 +60,28 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[api,visual,documents,space,data]" "huggingface-hub>=0.30,<1.0"
+      - name: Resolve an explicit, allowlisted model selection
+        shell: bash
+        run: |
+          case "$MODEL_SELECTION" in
+            all-specialists) MODELS="code research safety vision image asr tts vocoder 3d document" ;;
+            code|research|safety|vision|image|asr|tts|vocoder|3d|document) MODELS="$MODEL_SELECTION" ;;
+            *) echo "Unsupported model selection: $MODEL_SELECTION" >&2; exit 2 ;;
+          esac
+          echo "MODELS=$MODELS" >> "$GITHUB_ENV"
+          echo "Selected models: $MODELS"
       - name: Run bounded, resumable specialist training on the public CPU runner
+        shell: bash
         run: |
           test -n "$HF_TOKEN"
+          read -r -a selected_models <<< "$MODELS"
           python -u ci/train_on_runner.py \
             --steps 250 \
             --max-rounds 60 \
             --session-timeout 1500 \
             --deadline-minutes 330 \
-            --fresh-on-stale \
             --report aethrion-specialist-training-summary.json \
-            --models code research safety vision image asr tts vocoder 3d document
+            --models "${selected_models[@]}"
       - name: Upload training summary (not a release)
         if: always()
         uses: actions/upload-artifact@v4
