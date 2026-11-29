@@ -171,7 +171,10 @@ class EmailAgent:
         self.connect = connect
         self.principal = principal
         self.generate = generate_with_aethrion
-        self.own_addresses = tuple(parseaddr(x)[1].strip().lower() for x in own_addresses)
+        parsed_addresses = tuple(parseaddr(x)[1].strip().lower() for x in own_addresses)
+        if any(not address or "@" not in address for address in parsed_addresses):
+            raise ValueError("Every owned mailbox address must be a valid email address.")
+        self.own_addresses = parsed_addresses
         self.knowledge_facts = tuple(knowledge_facts)
         self.provider = provider
 
@@ -321,7 +324,7 @@ class EmailAgent:
             action="reply_to_thread",
             resource_scope="mailbox:send",
             payload={
-                "to": message.from_address,
+                "to": parseaddr(message.from_address)[1],
                 "subject": message.subject if message.subject.lower().startswith("re:") else f"Re: {message.subject}",
                 "body_text": response,
                 "thread_id": message.thread_id,
