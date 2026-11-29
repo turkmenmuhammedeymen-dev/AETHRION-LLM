@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+import time
+from typing import Any, Callable
 
 from .contracts import (
-    ConnectorAlreadyProcessing, ConnectorCredentialMissing, ConnectorError,
+    ConnectorAlreadyProcessing, ConnectorCredentialMissing, ConnectorCredentialExpired, ConnectorError,
     ConnectorPermissionDenied, ConnectorPrincipal, ConnectorRequest, ConnectorResult, Operation,
 )
 from .registry import ConnectorRegistry
@@ -15,9 +16,16 @@ from .store import ConnectStore
 class ConnectService:
     """Shared tool execution service; callers must pass a trusted authenticated principal."""
 
-    def __init__(self, store: ConnectStore, registry: ConnectorRegistry):
+    def __init__(
+        self,
+        store: ConnectStore,
+        registry: ConnectorRegistry,
+        *,
+        credential_refresher: Callable[[ConnectorPrincipal, str], Any] | None = None,
+    ):
         self.store = store
         self.registry = registry
+        self.credential_refresher = credential_refresher
 
     def connect_credential(self, principal: ConnectorPrincipal, provider: str, credential: dict[str, Any]) -> None:
         """Persist provider credentials only after a provider OAuth flow validates them."""
@@ -91,6 +99,20 @@ class ConnectService:
                 request.action, "unavailable", {"reason": "credential_missing"},
             )
             raise ConnectorCredentialMissing("The provider account is not connected.")
+        expires_at = credential.get("expires_at")
+        if expires_at is not None:
+            if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)):
+                raise ConnectorCredentialExpired("Stored provider token expiry metadata is invalid.")
+            if float(expires_at) <= time.time() + 60:
+                if self.credential_refresher is None:
+                    raise ConnectorCredentialExpired("Provider token is expired and automatic refresh is not configured.")
+                try:
+                    self.credential_refresher(principal, request.provider)
+                    credential = self.store.get_credential(principal.user_id, request.provider)
+                except Exception as exc:
+                    raise ConnectorCredentialExpired("Provider token refresh failed; reconnect the account.") from exc
+                if credential is None or not isinstance(credential.get("access_token"), str):
+                    raise ConnectorCredentialExpired("Provider token refresh did not produce a usable access token.")
         status = self.store.reserve_idempotency(
             principal.user_id, request.provider, request.idempotency_key, request_id
         )
