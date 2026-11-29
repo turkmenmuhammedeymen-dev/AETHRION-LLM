@@ -352,9 +352,10 @@ class NativeModelRuntime:
             or np.max(np.abs(array)) > 100.0
         ):
             raise ValueError("mel must be finite [1..1200, 16..128] data within the supported numeric range.")
-        model = self.model("vocoder")
-        if array.shape[1] != int(model.mel_bins):
+        expected_bins = int(self.registry.resolve("vocoder").model_config.get("mel_bins", 80))
+        if array.shape[1] != expected_bins:
             raise ValueError("mel bin count does not match the released VOCODER model.")
+        model = self.model("vocoder")
         tensor = torch.from_numpy(array.T.copy()).unsqueeze(0).to(self.device)
         waveform = model(tensor)[0]
         if (
