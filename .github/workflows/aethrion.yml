@@ -1,6 +1,12 @@
 # GitHub Actions twin of the CircleCI pipeline (CircleCI free credits are exhausted).
 # Secrets needed (Settings -> Secrets and variables -> Actions): HF_TOKEN, AETHRION_SPACE_USERNAME, AETHRION_SPACE_PASSWORD.
 name: aethrion
+
+# Keep only the newest CI/deploy attempt for each branch or PR.
+concurrency:
+  group: aethrion-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main]
