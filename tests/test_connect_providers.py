@@ -111,6 +111,34 @@ class ProviderAdapterTests(unittest.TestCase):
                          "person@example.org")
         self.assertEqual(result, {})
 
+    def test_builtin_provider_requires_exact_action_resource_scope(self):
+        import tempfile
+        from pathlib import Path
+        from aethrion.connect.contracts import ConnectorPermissionDenied
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = ConnectStore(Path(directory) / "connect.sqlite3", b"s" * 32)
+            principal = ConnectorPrincipal("alice")
+            store.put_credential("alice", "gmail", "oauth", {"access_token": "token"})
+            store.grant("alice", "gmail", "read", "mailbox:inbox", "chat")
+            http = FakeHTTP([FakeResponse(payload={"messages": []})])
+            registry = ConnectorRegistry()
+            registry.register(GoogleWorkspaceAdapter("gmail", client=http))
+            service = ConnectService(store, registry)
+            request = ConnectorRequest(
+                provider="gmail", operation=Operation.READ, action="list_messages",
+                resource_scope="mailbox:inbox", payload={}, idempotency_key="wrong-scope",
+            )
+            with self.assertRaises(ConnectorPermissionDenied):
+                service.execute(principal, request)
+            self.assertEqual(http.calls, [])
+            store.grant("alice", "gmail", "read", "mailbox:read", "chat")
+            result = service.execute(principal, ConnectorRequest(
+                provider="gmail", operation=Operation.READ, action="list_messages",
+                resource_scope="mailbox:read", payload={}, idempotency_key="right-scope",
+            ))
+            self.assertEqual(result.data, {"messages": []})
+
     def test_provider_401_is_typed_as_expired_credential(self):
         http = FakeHTTP([FakeResponse(status=401)])
         adapter = MicrosoftGraphAdapter(client=http)
