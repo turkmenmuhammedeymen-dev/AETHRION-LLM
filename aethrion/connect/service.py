@@ -73,13 +73,11 @@ class ConnectService:
                 request.action, "unavailable", {"reason": "credential_missing"},
             )
             raise ConnectorCredentialMissing("The provider account is not connected.")
-        status, cached = self.store.reserve_idempotency(
+        status = self.store.reserve_idempotency(
             principal.user_id, request.provider, request.idempotency_key, request_id
         )
-        if status == "completed" and isinstance(cached, dict):
-            return ConnectorResult(request.provider, request.action, request.operation, cached, request_id)
         if status in {"pending", "completed"}:
-            raise ConnectorAlreadyProcessing("This idempotency key is already reserved or completed.")
+            raise ConnectorAlreadyProcessing("Duplicate execution suppressed; this idempotency key is already reserved or completed.")
         if status == "failed":
             raise ConnectorAlreadyProcessing("This idempotency key previously failed; use a new key after review.")
         try:
@@ -95,7 +93,7 @@ class ConnectService:
             # Cache only the adapter result for idempotent replay. Provider adapters
             # must avoid including credentials or secret headers in their result.
             self.store.finish_idempotency(
-                principal.user_id, request.provider, request.idempotency_key, "completed", result
+                principal.user_id, request.provider, request.idempotency_key, "completed"
             )
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
@@ -104,7 +102,7 @@ class ConnectService:
             return ConnectorResult(request.provider, request.action, request.operation, result, request_id)
         except Exception as exc:
             self.store.finish_idempotency(
-                principal.user_id, request.provider, request.idempotency_key, "failed", None
+                principal.user_id, request.provider, request.idempotency_key, "failed"
             )
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
