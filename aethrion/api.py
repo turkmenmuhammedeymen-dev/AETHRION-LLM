@@ -625,6 +625,16 @@ def connect_oauth_start(
     return JSONResponse(result, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
+def _discard_connect_oauth_state(provider: str, state: str) -> None:
+    try:
+        manager = OAuthManager(_connect_store())
+        config, _client_id, _client_secret, redirect_uri = manager._config(provider)
+        manager.store.consume_oauth_state_for_callback(state, provider, redirect_uri)
+    except Exception:
+        # The callback still fails closed; expired states are removed by the store.
+        return
+
+
 @app.get("/connect/oauth/callback/{provider}")
 def connect_oauth_callback(
     provider: str,
@@ -635,8 +645,10 @@ def connect_oauth_callback(
     # The callback is authenticated by the random, short-lived, single-use state
     # created for an already authenticated user. It never returns provider tokens.
     if error:
+        _discard_connect_oauth_state(provider, state)
         raise HTTPException(status_code=400, detail="The provider declined or cancelled OAuth authorization.")
     if not code:
+        _discard_connect_oauth_state(provider, state)
         raise HTTPException(status_code=400, detail="OAuth authorization code is missing.")
     try:
         result = OAuthManager(_connect_store()).complete_callback(provider, state=state, code=code)
