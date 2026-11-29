@@ -114,6 +114,7 @@ class SpecialistModelTests(unittest.TestCase):
         self.assertTrue(torch.isfinite(normalized).all().item())
         self.assertLessEqual(float(torch.linalg.vector_norm(normalized, dim=-1).max()), 1.00001)
         self.assertLess(float(torch.linalg.vector_norm(normalized[0, 0])), 1.00001)
+        self.assertGreater(float(torch.linalg.vector_norm(normalized[0, 1:], dim=-1).mean()), 0.1)
         model = AETHRION3D(Model3DConfig(
             vocab_size=300, width=32, points=32, layers=1, heads=4, diffusion_steps=20
         ))
@@ -128,6 +129,8 @@ class SpecialistModelTests(unittest.TestCase):
             normalize_point_cloud(torch.tensor([[float("nan"), 0.0, 0.0]]))
         with self.assertRaises(ValueError):
             normalize_point_cloud(torch.zeros(4, 3), radius_quantile=0.2)
+        with self.assertRaises(ValueError):
+            normalize_point_cloud(torch.zeros(4, 3, dtype=torch.int64))
 
     def test_research_model_dual_encoder_loss_and_retrieval(self):
         model = AETHRIONResearch(ResearchConfig(
