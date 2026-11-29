@@ -720,9 +720,9 @@ def connect_imap_smtp_connect(
         "smtp_port": request.smtp_port,
     }
     adapter = IMAPSMTPAdapter()
+    store = _connect_store()
     try:
         adapter._config(credential)
-        store = _connect_store()
         store.put_credential(principal.user_id, "imap_smtp", "oauth", credential)
         adapter.execute(
             operation=Operation.READ, action="verify_connection", payload={},
@@ -730,7 +730,7 @@ def connect_imap_smtp_connect(
         )
     except Exception as exc:
         try:
-            _connect_store().delete_credential(principal.user_id, "imap_smtp")
+            store.delete_credential(principal.user_id, "imap_smtp")
         except Exception:
             pass
         raise HTTPException(
