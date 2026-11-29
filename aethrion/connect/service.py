@@ -39,6 +39,13 @@ ACTION_SCOPES = {
     ("google_drive", "upload_file"): ("modify", "drive:modify"),
     ("google_drive", "download_file"): ("read", "drive:read"),
     ("google_drive", "delete_file"): ("delete", "drive:delete"),
+    ("imap_smtp", "verify_connection"): ("read", "mailbox:read"),
+    ("imap_smtp", "list_messages"): ("read", "mailbox:read"),
+    ("imap_smtp", "get_message"): ("read", "mailbox:read"),
+    ("imap_smtp", "create_draft"): ("draft", "mailbox:draft"),
+    ("imap_smtp", "send_message"): ("send", "mailbox:send"),
+    ("imap_smtp", "mark_read"): ("modify", "mailbox:modify"),
+    ("imap_smtp", "delete_message"): ("delete", "mailbox:delete"),
 }
 
 
@@ -112,7 +119,7 @@ class ConnectService:
         if not isinstance(request, ConnectorRequest):
             raise TypeError("A typed ConnectorRequest is required.")
         request_id = str(uuid.uuid4())
-        known_provider = request.provider in {"gmail", "outlook", "google_calendar", "google_drive"}
+        known_provider = request.provider in {"gmail", "outlook", "google_calendar", "google_drive", "imap_smtp"}
         required = ACTION_SCOPES.get((request.provider, request.action))
         if known_provider and (required is None or required != (request.operation.value, request.resource_scope)):
             self.store.record_audit(
