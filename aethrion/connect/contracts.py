@@ -82,5 +82,9 @@ class ConnectorCredentialExpired(ConnectorError):
     """The provider rejected an expired token and refresh was unavailable or failed."""
 
 
+class ConnectorRateLimited(ConnectorError):
+    """The actor exceeded the persistent per-user/provider action rate limit."""
+
+
 class ConnectorUnavailable(ConnectorError):
     """No adapter is registered for the requested provider."""
