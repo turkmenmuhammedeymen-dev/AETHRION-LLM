@@ -9,6 +9,7 @@ Configure these in the deployment secret manager (for Hugging Face Spaces: Space
 - AETHRION_CONNECT_MASTER_KEY: base64-encoded 32-byte key used to encrypt credentials.
 - AETHRION_CONNECT_DATABASE: persistent SQLite path. Use a persistent volume; an ephemeral container filesystem is not durable.
 - AETHRION_CONNECT_ADMIN_TOKEN: high-entropy admin token for issuing user-specific CONNECT bearer tokens.
+- AETHRION_EMAIL_AGENT_OWN_ADDRESSES: comma-separated verified sender mailbox addresses used by EMAIL_AGENT.
 - Google OAuth: AETHRION_GOOGLE_CLIENT_ID, AETHRION_GOOGLE_CLIENT_SECRET.
 - Google redirect URIs: AETHRION_GOOGLE_GMAIL_REDIRECT_URI, AETHRION_GOOGLE_CALENDAR_REDIRECT_URI, AETHRION_GOOGLE_DRIVE_REDIRECT_URI.
 - Microsoft OAuth: AETHRION_MICROSOFT_CLIENT_ID, AETHRION_MICROSOFT_CLIENT_SECRET, AETHRION_MICROSOFT_OUTLOOK_REDIRECT_URI.
@@ -39,6 +40,12 @@ Grant scopes separately for each actor:
 - Drive: drive:read, drive:modify, drive:delete.
 
 The server also enforces a fixed action-to-scope map. A broad or mismatched grant cannot authorize a different action.
+
+## Space management UI
+
+When Space authentication is enabled, the Space exposes CONNECT and EMAIL_AGENT tabs. The Space login username is used as the UI's user identity. This is currently an owner-authenticated single-user interface; it is not a public multi-user account system. The API still supports separately issued per-user CONNECT bearer tokens.
+
+The CONNECT tab starts OAuth, displays stored-credential status, grants/revokes exact model permissions, displays recent audit events, and verifies IMAP/SMTP credentials. The EMAIL_AGENT tab creates drafts and sends only after the user checks the explicit confirmation box.
 
 ## API
 
