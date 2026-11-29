@@ -337,6 +337,42 @@ class NativeModelRuntime:
         )
         return write_wav(destination, waveform, sample_rate)
 
+
+    @torch.no_grad()
+    def vocode_mel(self, mel: Any, output_path: str | Path | None = None) -> Path:
+        """Convert a bounded TTS mel-spectrogram to WAV with the standalone VOCODER."""
+        model = self.model("vocoder")
+        try:
+            array = np.asarray(mel, dtype=np.float32)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("mel must be a numeric [frames, mel_bins] array.") from exc
+        if (
+            array.ndim != 2 or array.shape[0] < 1 or array.shape[0] > 1200
+            or array.shape[1] != int(model.mel_bins)
+            or not np.isfinite(array).all()
+            or np.max(np.abs(array)) > 100.0
+        ):
+            raise ValueError("mel must be finite [1..1200, mel_bins] data within the supported numeric range.")
+        tensor = torch.from_numpy(array.T.copy()).unsqueeze(0).to(self.device)
+        waveform = model(tensor)[0]
+        if (
+            waveform.ndim != 1 or waveform.numel() < 1
+            or not torch.isfinite(waveform).all()
+            or waveform.abs().max().item() > 1.001
+        ):
+            raise NativeRuntimeError("VOCODER produced an invalid or out-of-range waveform.")
+        processor = self.processor("tts")
+        sample_rate = int(processor.get("sample_rate", 16000))
+        if not 8000 <= sample_rate <= 96000:
+            raise NativeRuntimeError("TTS processor sample_rate must be between 8000 and 96000.")
+        from aethrion.audio_features import write_wav
+        if output_path is None:
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
+                destination = Path(handle.name)
+        else:
+            destination = Path(output_path)
+        return write_wav(destination, waveform, sample_rate)
+
     @torch.no_grad()
     def generate_point_cloud(self, prompt: str, output_path: str | Path | None = None,
                              *, inference_steps: int = 50) -> Path:
@@ -390,6 +426,10 @@ class NativeModelRuntime:
         if capability == "tts":
             output = self.synthesize_wav(prompt)
             return {"audio_path": str(output), "format": "wav", "model": "AETHRION-TTS"}
+        if capability == "vocoder":
+            mel = options.get("mel")
+            output = self.vocode_mel(mel)
+            return {"audio_path": str(output), "format": "wav", "model": "AETHRION-VOCODER"}
         if capability == "3d":
             output = self.generate_point_cloud(
                 prompt,
