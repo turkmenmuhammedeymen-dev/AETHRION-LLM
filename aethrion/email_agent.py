@@ -363,6 +363,7 @@ class EmailAgent:
                 "subject": message.subject if message.subject.lower().startswith("re:") else f"Re: {message.subject}",
                 "body_text": response,
                 "thread_id": message.thread_id,
+                "message_id": message.message_id,
                 "in_reply_to": message.message_id,
             },
             idempotency_key=f"email-agent-reply:{message.message_id}",
