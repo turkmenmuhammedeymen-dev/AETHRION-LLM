@@ -19,7 +19,6 @@ class Capability(str, Enum):
     ASR = "asr"
     TTS = "tts"
     VOCODER = "vocoder"
-    VOCODER = "vocoder"
     RESEARCH = "research"
     DOCUMENT = "document"
     SAFETY = "safety"
