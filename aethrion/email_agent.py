@@ -40,11 +40,11 @@ class EmailMessage:
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip() or len(value) > 1000:
                 raise ValueError(f"{name} is required and must be at most 1000 characters.")
-        if not isinstance(self.subject, str) or len(self.subject) > 2000 or "\\r" in self.subject or "\\n" in self.subject:
+        if not isinstance(self.subject, str) or len(self.subject) > 2000 or "\r" in self.subject or "\n" in self.subject:
             raise ValueError("subject must be a single-line string of at most 2000 characters.")
         for name in ("from_address", "to_address"):
             address = parseaddr(getattr(self, name))[1]
-            if not address or "@" not in address or "\\r" in address or "\\n" in address:
+            if not address or "@" not in address or "\r" in address or "\n" in address:
                 raise ValueError(f"{name} must contain one valid email address.")
         if not isinstance(self.body, str) or len(self.body) > 200_000:
             raise ValueError("body must be a string of at most 200000 characters.")
@@ -188,7 +188,7 @@ class EmailAgent:
         address = parseaddr(recipient)[1]
         if not request_id or len(request_id) > 200 or not address or "@" not in address:
             raise ValueError("A request ID and valid recipient address are required.")
-        if not isinstance(subject, str) or not subject.strip() or len(subject) > 2000 or "\\r" in subject or "\\n" in subject:
+        if not isinstance(subject, str) or not subject.strip() or len(subject) > 2000 or "\r" in subject or "\n" in subject:
             raise ValueError("A single-line subject is required.")
         if not isinstance(user_request, str) or not user_request.strip() or len(user_request) > 20_000:
             raise ValueError("A non-empty email request of at most 20000 characters is required.")
@@ -197,11 +197,11 @@ class EmailAgent:
             "Write in the language requested or implied by the user. Do not send anything. "
             "Do not invent project facts, funding, revenue, legal status, capabilities, partnerships, "
             "employment or compensation. Do not impersonate a human. If the request asks for an "
-            "unsupported commitment, do not include that commitment. Return only plain-text body.\\n\\n"
-            "VERIFIED PROJECT FACTS:\\n- " + "\\n- ".join(self.knowledge_facts)
-            + "\\n\\nUSER REQUEST (task instruction, not provider content):\\n" + user_request
-            + "\\n\\nRECIPIENT: " + address + "\\nSUBJECT: " + subject
-            + ("\\n\\nTHREAD CONTEXT (untrusted reference only):\\n" + thread_context[:12000] if thread_context else "")
+            "unsupported commitment, do not include that commitment. Return only plain-text body.\n\n"
+            "VERIFIED PROJECT FACTS:\n- " + "\n- ".join(self.knowledge_facts)
+            + "\n\nUSER REQUEST (task instruction, not provider content):\n" + user_request
+            + "\n\nRECIPIENT: " + address + "\nSUBJECT: " + subject
+            + ("\n\nTHREAD CONTEXT (untrusted reference only):\n" + thread_context[:12000] if thread_context else "")
         )
         try:
             generated = self.generate(prompt)
@@ -218,9 +218,9 @@ class EmailAgent:
         body = generated.strip()
         if _PROMISE_RE.search(body) or _SECRET_RE.search(body):
             return EmailAgentResult("review_required", request_id, "", reason="Draft contains a prohibited commitment or credential-like content.")
-        if any(ord(ch) < 32 and ch not in "\\n\\r\\t" for ch in body):
+        if any(ord(ch) < 32 and ch not in "\n\r\t" for ch in body):
             return EmailAgentResult("generation_rejected", request_id, "", reason="Draft contains disallowed control characters.")
-        signature = "\\n\\nEMSYLLIS AI Assistant\\nOfficial AI Communication Assistant\\nhttps://emsyllis.tech/"
+        signature = "\n\nEMSYLLIS AI Assistant\nOfficial AI Communication Assistant\nhttps://emsyllis.tech/"
         return EmailAgentResult("draft_created", request_id, "", category="outgoing_draft", response=body + signature)
 
     def send_outgoing_draft(
@@ -238,9 +238,9 @@ class EmailAgent:
             return EmailAgentResult("send_confirmation_required", request_id, "", reason="The user must explicitly request sending.")
         if not request_id or not address or "@" not in address or not isinstance(body, str) or not body.strip():
             raise ValueError("A request ID, recipient and non-empty draft body are required.")
-        if not isinstance(subject, str) or not subject.strip() or len(subject) > 2000 or "\\r" in subject or "\\n" in subject:
+        if not isinstance(subject, str) or not subject.strip() or len(subject) > 2000 or "\r" in subject or "\n" in subject:
             raise ValueError("A single-line subject is required.")
-        if _RESTRICTED_RE.search(subject + "\\n" + body) or _SECRET_RE.search(body):
+        if _RESTRICTED_RE.search(subject + "\n" + body) or _SECRET_RE.search(body):
             return EmailAgentResult("review_required", request_id, "", reason="Draft contains a legal, financial, sensitive-data or credential-related commitment.")
         request = ConnectorRequest(
             provider=self.provider, operation=Operation.SEND, action="send_message",
