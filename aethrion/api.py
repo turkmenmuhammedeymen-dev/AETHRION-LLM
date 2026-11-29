@@ -160,7 +160,7 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
     # local index and document preprocessing pipelines have passed release tests.
     supported = (
         Capability.CHAT, Capability.CODE, Capability.VISION, Capability.IMAGE,
-        Capability.ASR, Capability.TTS, Capability.THREE_D, Capability.RESEARCH,
+        Capability.ASR, Capability.TTS, Capability.VOCODER, Capability.THREE_D, Capability.RESEARCH,
         Capability.DOCUMENT, Capability.SAFETY,
     )
     safety_ready = runtime.registry.status(Capability.SAFETY.value) == "ready"
@@ -178,6 +178,10 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
             or runtime.registry.status(Capability.ASR.value) != "ready"
         ):
             continue
+        if capability == Capability.VOCODER and (
+            runtime.registry.status(Capability.ASR.value) != "ready"
+        ):
+            continue
         if capability == Capability.RESEARCH:
             try:
                 runtime.validate_research_index()
@@ -189,14 +193,14 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
         if capability != Capability.SAFETY and not safety_ready:
             continue
         def handler(request: CapabilityRequest, selected=capability.value):
-            if selected != Capability.SAFETY.value:
+            if selected not in {Capability.SAFETY.value, Capability.VOCODER.value}:
                 _require_safety_allow_chunks(runtime, request.prompt)
             if selected == Capability.DOCUMENT.value:
                 document_path = request.options.get("document_path")
                 if isinstance(document_path, str) and document_path:
                     _require_safety_allow_chunks(runtime, extract_document_text(document_path))
             result = runtime.handle(selected, request)
-            if selected == Capability.TTS:
+            if selected in {Capability.TTS.value, Capability.VOCODER.value}:
                 audio_path = result.get("audio_path") if isinstance(result, dict) else None
                 try:
                     if not isinstance(audio_path, str) or not audio_path:
@@ -205,6 +209,8 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
                     if not isinstance(spoken_text, str) or not spoken_text.strip():
                         raise CapabilityUnavailable("Generated speech could not be transcribed for safety review.")
                     _require_safety_allow_chunks(runtime, spoken_text)
+                    if selected == Capability.VOCODER.value:
+                        result["transcript_for_safety"] = spoken_text
                 except Exception:
                     if isinstance(audio_path, str):
                         Path(audio_path).unlink(missing_ok=True)
@@ -268,7 +274,7 @@ def v1_chat_completions(request: dict[str, Any]):
 def dispatch(request:DispatchRequest):
     # File-bearing operations must use bounded upload endpoints. Never accept a
     # caller-controlled server filesystem path through arbitrary JSON options.
-    if request.capability in {"document", "vision", "asr", "image", "3d", "tts"}:
+    if request.capability in {"document", "vision", "asr", "image", "3d", "tts", "vocoder"}:
         raise HTTPException(
             status_code=400,
             detail="Use the dedicated, bounded upload/output endpoint for this file-producing capability.",
@@ -417,6 +423,39 @@ async def audio_transcriptions(file:UploadFile=File(...)):
             raise HTTPException(status_code=503,detail="AETHRION-SAFE did not allow this transcript.")
         except Exception as exc: raise HTTPException(status_code=422,detail=f"Native ASR failed: {type(exc).__name__}") from exc
     return {"capability":"asr","text":transcript}
+
+
+@app.post("/audio/vocode", dependencies=[Depends(require_api_token)])
+def audio_vocode(request: dict[str, Any]):
+    if Capability.VOCODER.value not in router.available():
+        raise HTTPException(status_code=503, detail="AETHRION-VOCODER is not trained and released with its TTS, ASR and SAFE dependencies.")
+    mel = request.get("mel")
+    if not isinstance(mel, list) or not 1 <= len(mel) <= 1200:
+        raise HTTPException(status_code=400, detail="mel must contain between 1 and 1200 frames.")
+    runtime = providers.get("runtime")
+    try:
+        mel_bins = int(runtime.registry.resolve("vocoder").model_config.get("mel_bins", 80))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="VOCODER model configuration is unavailable.") from exc
+    if any(not isinstance(row, list) or len(row) != mel_bins for row in mel):
+        raise HTTPException(status_code=400, detail=f"Each mel frame must contain exactly {mel_bins} bins.")
+    path = None
+    try:
+        result = router.dispatch(Capability.VOCODER.value, CapabilityRequest("vocode supplied mel", {"mel": mel}))
+        path = Path(result.output["audio_path"])
+        return Response(
+            content=path.read_bytes(), media_type="audio/wav",
+            headers={"Cache-Control": "no-store", "X-Aethrion-Model": "AETHRION-VOCODER"},
+        )
+    except CapabilityUnavailable as exc:
+        raise HTTPException(status_code=503, detail="AETHRION-SAFE or a required audio model did not approve the VOCODER output.") from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Native VOCODER failed: {type(exc).__name__}") from exc
+    finally:
+        if path is not None:
+            path.unlink(missing_ok=True)
 
 @app.post("/audio/speech", dependencies=[Depends(require_api_token)])
 def audio_speech(request:dict[str,Any]):

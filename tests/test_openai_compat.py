@@ -13,6 +13,13 @@ class OpenAICompatTests(unittest.TestCase):
         chat = next(m for m in out["data"] if m["id"] == "aethrion-chat")
         self.assertTrue(chat["available"]); self.assertEqual(chat["status"], "ready")
 
+    def test_vocoder_is_listed_as_the_eleventh_independent_model(self):
+        out = oc.list_models({})
+        vocoder = next(m for m in out["data"] if m["id"] == "aethrion-vocoder")
+        self.assertEqual(vocoder["capability"], "vocoder")
+        self.assertFalse(vocoder["available"])
+        self.assertEqual(len(out["data"]), 11)
+
     def test_parse_valid_request(self):
         cap, prompt, opts = oc.parse_chat_request({
             "model": "aethrion-chat", "max_tokens": 64, "temperature": 0.5,

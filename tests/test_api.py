@@ -102,8 +102,8 @@ class _FakeSafetyRuntime:
     def handle(self, capability, request):
         if capability == "safety":
             return {"decision": self.decisions.get(request.prompt, "ALLOW")}
-        if capability == "tts":
-            return {"audio_path": self.audio_path}
+        if capability in {"tts", "vocoder"}:
+            return {"audio_path": self.audio_path, "model": f"AETHRION-{capability.upper()}"}
         return {"text": self.output_text}
 
 
@@ -144,6 +144,52 @@ class SafeRuntimeGateTests(unittest.TestCase):
             with self.assertRaises(CapabilityUnavailable):
                 router.dispatch("tts", CapabilityRequest("hello", {}))
             self.assertFalse(audio.exists())
+
+
+    def test_vocoder_requires_asr_and_safety_but_not_tts_weights(self):
+        cases = [
+            {"vocoder": "ready", "safety": "ready"},
+            {"vocoder": "ready", "asr": "ready"},
+        ]
+        for statuses in cases:
+            with self.subTest(statuses=statuses):
+                router, _, _ = self._build(statuses)
+                self.assertNotIn("vocoder", router.available())
+
+        _, _, runtime = self._build({"vocoder": "ready", "safety": "ready", "asr": "ready"})
+        with patch.object(api, "NativeModelRuntime", return_value=runtime):
+            router, _ = build_router(allow_remote_providers=False)
+        self.assertIn("vocoder", router.available())
+
+    def test_vocoder_reviews_generated_audio_transcript_and_deletes_blocked_output(self):
+        runtime = _FakeSafetyRuntime({
+            "vocoder": "ready", "tts": "ready", "asr": "ready", "safety": "ready",
+        }, decisions={"unsafe synthesized speech": "BLOCK"})
+        with tempfile.TemporaryDirectory() as folder:
+            audio = Path(folder) / "vocoder.wav"
+            audio.write_bytes(b"synthetic-audio")
+            runtime.audio_path = str(audio)
+            runtime.spoken_text = "unsafe synthesized speech"
+            with patch.object(api, "NativeModelRuntime", return_value=runtime):
+                router, _ = build_router(allow_remote_providers=False)
+            self.assertIn("vocoder", router.available())
+            with self.assertRaises(CapabilityUnavailable):
+                router.dispatch("vocoder", CapabilityRequest("vocode supplied mel", {"mel": [[0.0] * 80]}))
+            self.assertFalse(audio.exists())
+
+    def test_vocoder_reviews_generated_audio_before_returning_result(self):
+        runtime = _FakeSafetyRuntime({
+            "vocoder": "ready", "tts": "ready", "asr": "ready", "safety": "ready",
+        })
+        with tempfile.TemporaryDirectory() as folder:
+            audio = Path(folder) / "vocoder.wav"
+            audio.write_bytes(b"synthetic-audio")
+            runtime.audio_path = str(audio)
+            with patch.object(api, "NativeModelRuntime", return_value=runtime):
+                router, _ = build_router(allow_remote_providers=False)
+            result = router.dispatch("vocoder", CapabilityRequest("vocode supplied mel", {"mel": [[0.0] * 80]}))
+            self.assertEqual(result.output["transcript_for_safety"], "safe spoken output")
+            audio.unlink(missing_ok=True)
 
     def test_research_is_not_registered_without_verified_local_index(self):
         runtime = _FakeSafetyRuntime({"research": "ready", "safety": "ready"})
