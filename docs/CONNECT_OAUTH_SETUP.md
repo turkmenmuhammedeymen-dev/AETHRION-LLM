@@ -18,9 +18,11 @@ Configure these as deployment secrets/variables:
 
 - `AETHRION_GOOGLE_CLIENT_ID`
 - `AETHRION_GOOGLE_CLIENT_SECRET`
-- `AETHRION_GOOGLE_REDIRECT_URI`
+- `AETHRION_GOOGLE_GMAIL_REDIRECT_URI`
+- `AETHRION_GOOGLE_CALENDAR_REDIRECT_URI`
+- `AETHRION_GOOGLE_DRIVE_REDIRECT_URI`
 
-Register the exact redirect URI in the Google OAuth client. The app requests only the selected connector's scopes:
+Register all three exact redirect URIs in the Google OAuth client. Each connector has a distinct callback path and environment variable. The app requests only the selected connector's scopes:
 - Gmail: `gmail.readonly`, `gmail.compose`, `gmail.send`
 - Calendar: `calendar.events`
 - Drive: `drive.file`
@@ -31,9 +33,9 @@ Google may require OAuth consent-screen configuration and verification before pu
 
 - `AETHRION_MICROSOFT_CLIENT_ID`
 - `AETHRION_MICROSOFT_CLIENT_SECRET`
-- `AETHRION_MICROSOFT_REDIRECT_URI`
+- `AETHRION_MICROSOFT_OUTLOOK_REDIRECT_URI`
 
-Register the exact redirect URI and delegated Microsoft Graph permissions:
+Register the exact Outlook callback URI and delegated Microsoft Graph permissions:
 - `offline_access`
 - `User.Read`
 - `Mail.ReadWrite`
