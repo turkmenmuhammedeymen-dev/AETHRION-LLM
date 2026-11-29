@@ -133,6 +133,15 @@ class GmailAdapterTests(unittest.TestCase):
         self.assertEqual(message["References"], "<prior@example.org> <original@example.org>")
         self.assertEqual(message["To"], "sender@example.org")
 
+    def test_oversized_gmail_body_is_marked_truncated_without_decoding(self):
+        encoded = "A" * 40_001
+        body_text, has_attachments, truncated = self.adapter._decode_body({
+            "mimeType": "text/plain", "body": {"data": encoded}
+        })
+        self.assertEqual(body_text, "")
+        self.assertFalse(has_attachments)
+        self.assertTrue(truncated)
+
     def test_reply_target_must_belong_to_thread(self):
         with self.assertRaises(ConnectorError):
             self.adapter.execute(
