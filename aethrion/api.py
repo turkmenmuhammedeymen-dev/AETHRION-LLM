@@ -229,7 +229,10 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
     return router,providers
 
 app=FastAPI(title="AETHRION-LLM API",version="0.4.0")
-router,providers=build_router()
+_api_or_space_auth_configured = bool(os.environ.get("AETHRION_API_TOKEN")) or (
+    bool(os.environ.get("AETHRION_SPACE_USERNAME")) and bool(os.environ.get("AETHRION_SPACE_PASSWORD"))
+)
+router,providers=build_router(allow_local_model=_api_or_space_auth_configured)
 
 @app.get("/health")
 def health(): return {"status":"ok","service":"AETHRION-LLM","version":"0.3.0"}
