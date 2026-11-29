@@ -157,7 +157,7 @@ class EmailAgentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             EmailMessage(
                 message_id="msg-7", thread_id="thread-7", from_address="sender@example.org",
-                to_address="contact@emsyllis.tech", subject="Hello\\r\\nBcc: attacker@example.org",
+                to_address="contact@emsyllis.tech", subject="Hello\r\nBcc: attacker@example.org",
                 body="hello",
             )
 
