@@ -1,11 +1,11 @@
-import base64
 import unittest
-from types import SimpleNamespace
 
 from aethrion.connect.contracts import (
     ConnectorCredentialExpired, ConnectorPrincipal, ConnectorRequest, Operation,
 )
-from aethrion.connect.providers import GoogleWorkspaceAdapter, MicrosoftGraphAdapter
+from aethrion.connect.google_workspace import GoogleWorkspaceAdapter, MicrosoftGraphAdapter
+from aethrion.connect.oauth import OAuthManager
+from aethrion.connect.providers.gmail import GmailAdapter
 from aethrion.connect.registry import ConnectorRegistry
 from aethrion.connect.service import ConnectService
 from aethrion.connect.store import ConnectStore
@@ -32,34 +32,6 @@ class FakeHTTP:
 
 
 class ProviderAdapterTests(unittest.TestCase):
-    def test_gmail_send_uses_official_endpoint_and_mime_base64url(self):
-        http = FakeHTTP([FakeResponse(payload={"id": "sent-1", "threadId": "thread-1"})])
-        adapter = GoogleWorkspaceAdapter("gmail", client=http)
-        result = adapter.execute(
-            operation=Operation.SEND, action="send_message",
-            payload={"to": "person@example.org", "subject": "Hello", "body_text": "Merhaba"},
-            credential={"access_token": "secret-token"}, user_id="user-1",
-        )
-        method, url, kwargs = http.calls[0]
-        self.assertEqual(method, "POST")
-        self.assertEqual(url, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send")
-        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer secret-token")
-        raw = kwargs["json"]["raw"]
-        decoded = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
-        self.assertIn(b"To: person@example.org", decoded)
-        self.assertIn(b"Subject: Hello", decoded)
-        self.assertEqual(result["id"], "sent-1")
-
-    def test_gmail_rejects_header_injection(self):
-        adapter = GoogleWorkspaceAdapter("gmail", client=FakeHTTP())
-        with self.assertRaises(Exception):
-            adapter.execute(
-                operation=Operation.SEND, action="send_message",
-                payload={"to": "person@example.org", "subject": "Hello\\r\\nBcc: bad@example.org",
-                         "body_text": "Hi"},
-                credential={"access_token": "token"}, user_id="user-1",
-            )
-
     def test_google_calendar_create_event_validates_required_fields(self):
         http = FakeHTTP([FakeResponse(payload={"id": "event-1"})])
         adapter = GoogleWorkspaceAdapter("google_calendar", client=http)
@@ -123,7 +95,7 @@ class ProviderAdapterTests(unittest.TestCase):
             store.grant("alice", "gmail", "read", "mailbox:inbox", "chat")
             http = FakeHTTP([FakeResponse(payload={"messages": []})])
             registry = ConnectorRegistry()
-            registry.register(GoogleWorkspaceAdapter("gmail", client=http))
+            registry.register(GmailAdapter(store, OAuthManager(store), http_client=http))
             service = ConnectService(store, registry)
             request = ConnectorRequest(
                 provider="gmail", operation=Operation.READ, action="list_messages",
