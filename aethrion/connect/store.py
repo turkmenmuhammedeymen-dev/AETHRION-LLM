@@ -319,7 +319,7 @@ class ConnectStore:
         if row["provider"] != provider or row["redirect_uri"] != redirect_uri:
             return None
         user_id = row["user_id"]
-        aad = ("aethrion-connect-oauth-v1\\0" + state_hash + "\\0" + user_id + "\\0" + provider).encode("utf-8")
+        aad = ("aethrion-connect-oauth-v1\0" + state_hash + "\0" + user_id + "\0" + provider).encode("utf-8")
         try:
             verifier = self._cipher.decrypt(row["verifier_nonce"], row["verifier_ciphertext"], aad).decode("utf-8")
         except Exception as exc:
