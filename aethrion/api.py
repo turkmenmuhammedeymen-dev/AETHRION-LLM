@@ -616,9 +616,13 @@ def connect_grant_permission(
                       "image", "asr", "tts", "vocoder", "3d", "safety"}
     if request.actor_id not in allowed_actors:
         raise HTTPException(status_code=400, detail="Unknown model or agent identity.")
-    _connect_store().grant(
-        principal.user_id, request.provider, operation.value, request.resource_scope, request.actor_id
-    )
+    grant_principal = ConnectorPrincipal(principal.user_id, actor_id=request.actor_id)
+    try:
+        build_connect_service().grant(
+            grant_principal, request.provider, operation.value, request.resource_scope
+        )
+    except ConnectorPermissionDenied as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"granted": True, "provider": request.provider, "operation": operation.value,
             "resource_scope": request.resource_scope, "actor_id": request.actor_id}
 
