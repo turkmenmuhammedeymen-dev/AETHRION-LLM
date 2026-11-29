@@ -87,20 +87,27 @@ class GoogleWorkspaceAdapter:
 
     provider_ids = frozenset({"gmail", "google_calendar", "google_drive"})
 
-    def __init__(self, client: Any = None):
+    def __init__(self, provider_id: str, client: Any = None):
+        if provider_id not in self.provider_ids:
+            raise ValueError("Unsupported Google Workspace provider.")
+        self.provider_id = provider_id
         self.http = _ProviderHTTP(client)
 
     def execute(self, *, operation: Operation, action: str, payload: dict[str, Any],
                 credential: dict[str, Any], user_id: str) -> dict[str, Any]:
         token = _text(credential.get("access_token"), "Google access token", maximum=16_384)
-        if action in {"list_messages", "get_message", "create_draft", "send_message",
-                      "reply_to_thread", "modify_labels", "delete_message"}:
-            if "gmail" not in self.provider_ids:
-                raise ConnectorError("Gmail provider is unavailable.")
+        if self.provider_id == "gmail" and action in {
+            "list_messages", "get_message", "create_draft", "send_message",
+            "reply_to_thread", "modify_labels", "delete_message",
+        }:
             return self._gmail(operation, action, payload, token)
-        if action in {"list_events", "create_event", "update_event", "delete_event"}:
+        if self.provider_id == "google_calendar" and action in {
+            "list_events", "create_event", "update_event", "delete_event",
+        }:
             return self._calendar(operation, action, payload, token)
-        if action in {"list_files", "get_file", "create_folder", "update_file_metadata", "delete_file"}:
+        if self.provider_id == "google_drive" and action in {
+            "list_files", "get_file", "create_folder", "update_file_metadata", "delete_file",
+        }:
             return self._drive(operation, action, payload, token)
         raise ConnectorError(f"Unsupported Google Workspace action: {action}")
 
@@ -155,9 +162,6 @@ class GoogleWorkspaceAdapter:
         msg = EmailMessage()
         msg["To"] = to
         msg["Subject"] = subject
-        sender = payload.get("from")
-        if sender:
-            msg["From"] = _address(sender, "sender")
         if reply:
             msg_id = _text(payload.get("in_reply_to"), "in_reply_to", maximum=998)
             if "\r" in msg_id or "\n" in msg_id:
@@ -209,7 +213,9 @@ class GoogleWorkspaceAdapter:
             elif key == "attendees":
                 if not isinstance(value, list) or len(value) > 50:
                     raise ConnectorError("Invalid Calendar attendees.")
-                body[key] = [{"email": _address(item.get("email"), "attendee")} for item in value if isinstance(item, dict)]
+                if any(not isinstance(item, dict) for item in value):
+                    raise ConnectorError("Each Calendar attendee must be an object.")
+                body[key] = [{"email": _address(item.get("email"), "attendee")} for item in value]
             elif key == "reminders":
                 if not isinstance(value, dict) or set(value) - {"useDefault", "overrides"}:
                     raise ConnectorError("Invalid Calendar reminders.")
