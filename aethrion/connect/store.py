@@ -178,6 +178,15 @@ class ConnectStore:
             )
         return cur.rowcount > 0
 
+    def list_grants(self, user_id: str) -> list[dict[str, Any]]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT provider,operation,resource_scope,granted_at FROM grants "
+                "WHERE user_id=? ORDER BY provider,operation,resource_scope",
+                (user_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def has_grant(self, user_id: str, provider: str, operation: str, resource_scope: str) -> bool:
         with closing(self._connect()) as conn:
             row = conn.execute(
