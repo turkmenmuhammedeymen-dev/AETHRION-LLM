@@ -18,6 +18,7 @@ from aethrion.connect import ConnectStore, ConnectorPrincipal, Operation
 from aethrion.connect.identity import ConnectIdentityStore
 from aethrion.connect.oauth import OAuthManager, OAuthError
 from aethrion.connect.runtime import build_connect_service
+from aethrion.connect.imap_smtp import IMAPSMTPAdapter
 from aethrion.connect.contracts import (
     ConnectorAlreadyProcessing, ConnectorCredentialExpired, ConnectorCredentialMissing,
     ConnectorError, ConnectorPermissionDenied, ConnectorRequest, Operation,
@@ -28,7 +29,7 @@ from aethrion.visual_safety import require_visual_output_allow, VisualSafetyErro
 from fastapi import UploadFile,File,Form,Response,Depends,Header,Query
 try:
     from fastapi import FastAPI,HTTPException
-    from pydantic import BaseModel,Field
+    from pydantic import BaseModel,Field,SecretStr
 except ImportError as exc: raise RuntimeError("Install API extras: pip install -e '.[api]'") from exc
 
 class DispatchRequest(BaseModel):
@@ -527,6 +528,15 @@ class ConnectGrantRequest(BaseModel):
     actor_id: str = Field(default="chat", min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")
 
 
+class IMAPSMTPConnectRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=320)
+    password: SecretStr
+    imap_host: str = Field(min_length=1, max_length=253)
+    smtp_host: str = Field(min_length=1, max_length=253)
+    imap_port: int = Field(default=993, ge=993, le=993)
+    smtp_port: int = Field(default=465, ge=465, le=587)
+
+
 @app.post("/connect/admin/users/{user_id}/tokens")
 def connect_issue_user_token(
     user_id: str,
@@ -629,7 +639,7 @@ def connect_providers():
             {"id": "outlook", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
             {"id": "google_calendar", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
             {"id": "google_drive", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
-            {"id": "imap_smtp", "oauth_supported": False, "execution_ready": False},
+            {"id": "imap_smtp", "oauth_supported": False, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
         ]
     }
 
@@ -685,10 +695,49 @@ def connect_oauth_callback(
     )
 
 
+
+@app.post("/connect/imap-smtp/connect")
+def connect_imap_smtp_connect(
+    request: IMAPSMTPConnectRequest,
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    """Store encrypted IMAP/SMTP credentials only after a TLS login test succeeds."""
+    credential = {
+        "username": request.username.strip(),
+        "password": request.password.get_secret_value(),
+        "imap_host": request.imap_host,
+        "imap_port": request.imap_port,
+        "smtp_host": request.smtp_host,
+        "smtp_port": request.smtp_port,
+    }
+    adapter = IMAPSMTPAdapter()
+    try:
+        adapter._config(credential)
+        store = _connect_store()
+        store.put_credential(principal.user_id, "imap_smtp", "oauth", credential)
+        adapter.execute(
+            operation=Operation.READ, action="verify_connection", payload={},
+            credential=credential, user_id=principal.user_id,
+        )
+    except Exception as exc:
+        try:
+            _connect_store().delete_credential(principal.user_id, "imap_smtp")
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=400,
+            detail="IMAP/SMTP connection test failed. Check the host, TLS port and provider-issued app password.",
+        ) from exc
+    return JSONResponse(
+        {"provider": "imap_smtp", "connected": True, "password_exposed": False},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.get("/connect/connections")
 def connect_connections(principal: ConnectorPrincipal = Depends(_connect_principal)):
     store = _connect_store()
-    providers = ("gmail", "outlook", "google_calendar", "google_drive")
+    providers = ("gmail", "outlook", "google_calendar", "google_drive", "imap_smtp")
     return {
         "connections": [
             {"provider": provider, "connected": store.get_credential(principal.user_id, provider, "oauth") is not None}
@@ -770,7 +819,7 @@ def connect_status():
         "status": "provider_adapters_ready" if configured else "configuration_required",
         "available_providers": available,
         "oauth_providers": ["gmail", "outlook", "google_calendar", "google_drive"],
-        "planned_providers": ["imap_smtp"],
+        "planned_providers": [],
         "provider_execution_enabled": configured,
         "note": "Google/Microsoft REST adapters are installed; live account verification, Drive file-content streaming, IMAP/SMTP and the management UI remain pending.",
     }
