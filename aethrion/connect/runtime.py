@@ -6,6 +6,7 @@ from typing import Any
 from .oauth import OAuthManager
 from .google_workspace import GoogleWorkspaceAdapter, MicrosoftGraphAdapter
 from .providers.gmail import GmailAdapter
+from .imap_smtp import IMAPSMTPAdapter
 from .registry import ConnectorRegistry
 from .service import ConnectService
 from .store import ConnectStore
@@ -20,6 +21,7 @@ def build_connect_service(*, store: ConnectStore | None = None, http_client: Any
     for provider in ("google_calendar", "google_drive"):
         registry.register(GoogleWorkspaceAdapter(provider, client=http_client))
     registry.register(MicrosoftGraphAdapter(client=http_client))
+    registry.register(IMAPSMTPAdapter())
     return ConnectService(
         selected_store,
         registry,
