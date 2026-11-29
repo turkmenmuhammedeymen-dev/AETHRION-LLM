@@ -189,6 +189,7 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
         if capability == Capability.VOCODER and (
             runtime.registry.status(Capability.ASR.value) != "ready"
         ):
+            continue
         if capability == Capability.RESEARCH:
             try:
                 runtime.validate_research_index()
