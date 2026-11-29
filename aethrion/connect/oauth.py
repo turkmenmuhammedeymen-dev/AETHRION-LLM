@@ -208,9 +208,13 @@ class OAuthManager:
             "code_verifier": verifier,
         })
         access_token, refresh_token, expires_in, scope = self._validate_token_payload(payload)
-        granted_scopes = set(scope.split()) if scope else set(config.scopes)
-        if not set(config.scopes).issubset(granted_scopes):
-            raise OAuthExchangeError("Provider did not grant every requested least-privilege scope.")
+        if not scope:
+            raise OAuthExchangeError("Provider omitted granted scope metadata; refusing to assume consent.")
+        granted_scopes = set(scope.split())
+        required_scopes = set(config.scopes) - {"offline_access"}
+        if not required_scopes.issubset(granted_scopes):
+            raise OAuthExchangeError("Provider did not grant every required least-privilege scope.")
+        granted_scopes.add("offline_access") if "offline_access" in config.scopes else None
         now = time.time()
         self.store.put_credential(principal.user_id, provider_id, "oauth", {
             "access_token": access_token,
@@ -240,7 +244,6 @@ class OAuthManager:
             "client_secret": client_secret,
             "grant_type": "refresh_token",
             "refresh_token": credential["refresh_token"],
-            "scope": " ".join(config.scopes),
         })
         access_token = payload.get("access_token")
         expires_in = payload.get("expires_in")
@@ -259,13 +262,36 @@ class OAuthManager:
     def disconnect(self, principal: ConnectorPrincipal, provider_id: str) -> dict[str, Any]:
         if not isinstance(principal, ConnectorPrincipal):
             raise TypeError("A trusted authenticated principal is required.")
+        credential = self.store.get_credential(principal.user_id, provider_id, "oauth")
+        remote_revoked = False
+        if credential and provider_id in {"gmail", "google_calendar", "google_drive"}:
+            token = credential.get("refresh_token") or credential.get("access_token")
+            if isinstance(token, str) and token:
+                try:
+                    if self.http_client is not None:
+                        response = self.http_client.post(
+                            "https://oauth2.googleapis.com/revoke", data={"token": token}, timeout=20
+                        )
+                    else:
+                        import httpx
+                        with httpx.Client(timeout=20) as client:
+                            response = client.post(
+                                "https://oauth2.googleapis.com/revoke", data={"token": token}
+                            )
+                    remote_revoked = getattr(response, "status_code", 0) == 200
+                except Exception:
+                    remote_revoked = False
         removed = self.store.delete_credential(principal.user_id, provider_id, "oauth")
         grants = self.store.revoke_provider_grants(principal.user_id, provider_id)
-        # Local credentials are deleted. Microsoft account consent must also be
-        # revoked from the user's Microsoft account security/consent settings.
+        # Microsoft has no general OAuth token-revocation endpoint; users must
+        # also remove app consent from their Microsoft account settings.
         return {
             "provider": provider_id,
             "disconnected": removed,
             "permissions_revoked": grants,
-            "provider_consent_revoked": False,
+            "provider_consent_revoked": remote_revoked,
+            "provider_consent_note": (
+                "If Microsoft consent remains, remove it in the Microsoft account's app permissions."
+                if provider_id == "outlook" else None
+            ),
         }
