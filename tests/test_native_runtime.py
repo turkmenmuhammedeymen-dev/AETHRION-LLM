@@ -92,6 +92,44 @@ class NativeModelRuntimeTests(unittest.TestCase):
             "status": "trained",
         }
 
+
+    def test_vocoder_validates_mel_and_uses_native_vocoder_model(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class FakeVocoder(torch.nn.Module):
+            mel_bins = 80
+            hop_length = 256
+
+            def forward(self, mel):
+                return torch.zeros((mel.size(0), mel.size(-1) * self.hop_length), device=mel.device)
+
+        runtime = NativeModelRuntime.__new__(NativeModelRuntime)
+        runtime.device = torch.device("cpu")
+        runtime.registry = SimpleNamespace(
+            resolve=lambda _: SimpleNamespace(model_config={"mel_bins": 80})
+        )
+        runtime.model = lambda model_id: FakeVocoder() if model_id == "vocoder" else None
+        runtime.processor = lambda model_id: {"sample_rate": 16000}
+        with patch("aethrion.audio_features.write_wav", side_effect=lambda path, waveform, rate: Path(path)) as writer:
+            output = runtime.vocode_mel([[0.0] * 80 for _ in range(5)])
+        self.assertTrue(str(output).endswith(".wav"))
+        self.assertEqual(writer.call_args.args[2], 16000)
+
+    def test_vocoder_rejects_invalid_mel_before_loading_model(self):
+        from types import SimpleNamespace
+
+        runtime = NativeModelRuntime.__new__(NativeModelRuntime)
+        runtime.device = torch.device("cpu")
+        runtime.registry = SimpleNamespace(
+            resolve=lambda _: SimpleNamespace(model_config={"mel_bins": 80})
+        )
+        runtime.model = lambda _: self.fail("invalid mel must be rejected before model load")
+        with self.assertRaises(ValueError):
+            runtime.vocode_mel([[float("nan")] * 80])
+        with self.assertRaises(ValueError):
+            runtime.vocode_mel([[0.0] * 79])
+
     def test_released_local_code_checkpoint_loads_and_generates(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
