@@ -152,6 +152,14 @@ class ConnectStore:
             )
         return cur.rowcount > 0
 
+    def revoke_provider_grants(self, user_id: str, provider: str) -> int:
+        with closing(self._connect()) as conn:
+            cur = conn.execute(
+                "DELETE FROM grants WHERE user_id=? AND provider=?",
+                (user_id, provider),
+            )
+        return cur.rowcount
+
     def grant(self, user_id: str, provider: str, operation: str, resource_scope: str) -> None:
         if operation not in {"read", "draft", "send", "modify", "delete"}:
             raise ValueError("Unsupported connector operation.")
