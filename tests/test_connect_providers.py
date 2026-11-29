@@ -60,6 +60,34 @@ class ProviderAdapterTests(unittest.TestCase):
         self.assertEqual(http.calls[0][2]["json"]["mimeType"], "application/vnd.google-apps.folder")
         self.assertEqual(result["id"], "folder-1")
 
+
+    def test_google_drive_upload_is_bounded_and_uses_multipart(self):
+        import base64
+        http = FakeHTTP([FakeResponse(payload={"id": "file-1", "name": "notes.txt"})])
+        adapter = GoogleWorkspaceAdapter("google_drive", client=http)
+        result = adapter.execute(
+            operation=Operation.MODIFY, action="upload_file",
+            payload={"name": "notes.txt", "mime_type": "text/plain",
+                     "content_base64": base64.b64encode(b"hello").decode("ascii")},
+            credential={"access_token": "token"}, user_id="user-1",
+        )
+        method, url, kwargs = http.calls[0]
+        self.assertEqual(method, "POST")
+        self.assertIn("uploadType", kwargs["params"])
+        self.assertIn(b"hello", kwargs["content"])
+        self.assertEqual(result["id"], "file-1")
+
+    def test_google_drive_upload_rejects_oversized_file(self):
+        import base64
+        adapter = GoogleWorkspaceAdapter("google_drive", client=FakeHTTP())
+        with self.assertRaises(Exception):
+            adapter.execute(
+                operation=Operation.MODIFY, action="upload_file",
+                payload={"name": "large.bin", "mime_type": "application/octet-stream",
+                         "content_base64": base64.b64encode(b"x" * 32_001).decode("ascii")},
+                credential={"access_token": "token"}, user_id="user-1",
+            )
+
     def test_google_adapter_cannot_execute_another_providers_action(self):
         adapter = GoogleWorkspaceAdapter("google_drive", client=FakeHTTP())
         with self.assertRaises(Exception):
