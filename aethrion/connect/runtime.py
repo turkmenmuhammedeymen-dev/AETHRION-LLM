@@ -4,7 +4,8 @@ from __future__ import annotations
 from typing import Any
 
 from .oauth import OAuthManager
-from .providers import GoogleWorkspaceAdapter, MicrosoftGraphAdapter
+from .google_workspace import GoogleWorkspaceAdapter, MicrosoftGraphAdapter
+from .providers.gmail import GmailAdapter
 from .registry import ConnectorRegistry
 from .service import ConnectService
 from .store import ConnectStore
@@ -14,10 +15,11 @@ def build_connect_service(*, store: ConnectStore | None = None, http_client: Any
     """Build one permission-enforcing service with official provider adapters."""
     selected_store = store or ConnectStore.from_environment()
     registry = ConnectorRegistry()
-    for provider in ("gmail", "google_calendar", "google_drive"):
+    oauth = OAuthManager(selected_store, http_client=http_client)
+    registry.register(GmailAdapter(selected_store, oauth, http_client=http_client))
+    for provider in ("google_calendar", "google_drive"):
         registry.register(GoogleWorkspaceAdapter(provider, client=http_client))
     registry.register(MicrosoftGraphAdapter(client=http_client))
-    oauth = OAuthManager(selected_store, http_client=http_client)
     return ConnectService(
         selected_store,
         registry,
