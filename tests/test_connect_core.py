@@ -84,8 +84,10 @@ class ConnectCoreTests(unittest.TestCase):
     def test_disconnect_removes_only_selected_users_credential(self):
         self.service.connect_credential(self.alice, "fake-mail", {"access_token": "alice"})
         self.service.connect_credential(self.bob, "fake-mail", {"access_token": "bob"})
+        self.service.grant(self.alice, "fake-mail", "read", "mailbox:inbox")
         self.assertTrue(self.service.disconnect(self.alice, "fake-mail"))
         self.assertIsNone(self.store.get_credential("alice", "fake-mail"))
+        self.assertFalse(self.store.has_grant("alice", "fake-mail", "read", "mailbox:inbox"))
         self.assertEqual(self.store.get_credential("bob", "fake-mail")["access_token"], "bob")
 
     def test_invalid_encryption_key_is_rejected(self):
