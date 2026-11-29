@@ -4,7 +4,7 @@ from pathlib import Path
 import gradio as gr
 import uvicorn
 from fastapi import HTTPException
-from aethrion.api import app as api_app, build_router, get_native_model_statuses, _require_safety_allow_http, _require_safety_allow_chunks_http
+from aethrion.api import app as api_app, router, providers, get_native_model_statuses, _require_safety_allow_http, _require_safety_allow_chunks_http
 from aethrion.connect import ConnectorPrincipal, Operation, OAuthManager, ConnectStore, build_connect_service, IMAPSMTPAdapter
 from aethrion.email_agent import EmailAgent, AETHRIONModelUnavailable
 from aethrion.document_tools import create_document, extract_document_text, replace_document_text
@@ -27,7 +27,6 @@ SPACE_AUTH = _resolve_space_auth()
 SPACE_AUTH_ENABLED = SPACE_AUTH is not None
 # Production Space is native-only: no hosted inference/search/model APIs are enabled.
 REMOTE_PROVIDERS_ENABLED = False
-router, providers = build_router(allow_remote_providers=False, allow_local_model=SPACE_AUTH_ENABLED)
 audio = None
 
 
