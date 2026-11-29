@@ -7,9 +7,10 @@ from .store import ConnectStore
 from .oauth import OAuthManager, OAuthError
 from .google_workspace import GoogleWorkspaceAdapter, MicrosoftGraphAdapter
 from .runtime import build_connect_service
+from .imap_smtp import IMAPSMTPAdapter
 
 __all__ = [
     "ConnectService", "ConnectStore", "ConnectorPrincipal", "ConnectorRegistry",
     "ConnectorRequest", "ConnectorResult", "Operation", "OAuthManager", "OAuthError",
-    "GoogleWorkspaceAdapter", "MicrosoftGraphAdapter", "build_connect_service",
+    "GoogleWorkspaceAdapter", "MicrosoftGraphAdapter", "IMAPSMTPAdapter", "build_connect_service",
 ]
