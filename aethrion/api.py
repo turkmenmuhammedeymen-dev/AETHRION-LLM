@@ -631,6 +631,15 @@ def connect_list_permissions(principal: ConnectorPrincipal = Depends(_connect_pr
     return {"permissions": _connect_store().list_grants(principal.user_id)}
 
 
+
+@app.get("/connect/activity")
+def connect_activity(
+    limit: int = Query(default=100, ge=1, le=500),
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    return {"events": _connect_store().audit_events(principal.user_id, limit=limit)}
+
+
 @app.get("/connect/providers")
 def connect_providers():
     return {
