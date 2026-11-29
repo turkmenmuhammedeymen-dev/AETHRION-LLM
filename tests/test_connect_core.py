@@ -76,8 +76,9 @@ class ConnectCoreTests(unittest.TestCase):
         self.service.connect_credential(self.alice, "fake-mail", {"access_token": "secret"})
         self.service.grant(self.alice, "fake-mail", "read", "mailbox:inbox")
         first = self.service.execute(self.alice, self.request)
-        second = self.service.execute(self.alice, self.request)
-        self.assertEqual(first.data, second.data)
+        with self.assertRaises(ConnectorAlreadyProcessing):
+            self.service.execute(self.alice, self.request)
+        self.assertEqual(first.data["message_id"], "fake-123")
         self.assertEqual(self.adapter.calls, 1)
 
     def test_disconnect_removes_only_selected_users_credential(self):
