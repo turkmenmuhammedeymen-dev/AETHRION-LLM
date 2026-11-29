@@ -93,6 +93,13 @@ class ConnectOAuthTests(unittest.TestCase):
         with self.assertRaises(OAuthConfigurationError):
             manager.start(self.principal, "gmail")
 
+    def test_redirect_uri_rejects_lookalike_localhost_host(self):
+        env = dict(self.env)
+        env["AETHRION_GOOGLE_REDIRECT_URI"] = "http://localhost.attacker.example/callback"
+        manager = OAuthManager(self.store, environ=env)
+        with self.assertRaises(OAuthConfigurationError):
+            manager.start(self.principal, "gmail")
+
     def test_unrequested_provider_is_rejected(self):
         manager = OAuthManager(self.store, environ=self.env)
         with self.assertRaises(OAuthConfigurationError):
