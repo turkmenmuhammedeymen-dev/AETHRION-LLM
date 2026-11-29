@@ -126,7 +126,7 @@ class AETHRIONImageGenerator(nn.Module):
         return F.mse_loss(prediction, noise)
 
     @torch.no_grad()
-    def generate(self, token_ids: torch.Tensor, inference_steps: int = 50, guidance: float = 4.0) -> torch.Tensor:
+    def generate(self, token_ids: torch.Tensor, inference_steps: int = 50, guidance: float = 2.0) -> torch.Tensor:
         """DDIM-style deterministic sampling from noise; returns images in [-1,1]."""
         if token_ids.ndim != 2 or token_ids.dtype != torch.long or token_ids.size(0) < 1:
             raise ValueError("token_ids must be a non-empty [batch, sequence] long tensor")
@@ -157,6 +157,8 @@ class AETHRIONImageGenerator(nn.Module):
                 else:
                     previous = torch.ones((), device=device, dtype=alpha.dtype)
                 predicted_clean = (image - (1 - alpha).sqrt() * predicted_noise) / alpha.sqrt().clamp_min(1e-6)
+                predicted_clean = predicted_clean.clamp(-1, 1)
+                predicted_noise = (image - alpha.sqrt() * predicted_clean) / (1 - alpha).sqrt().clamp_min(1e-6)
                 image = previous.sqrt() * predicted_clean + (1 - previous).sqrt() * predicted_noise
             return image.clamp(-1, 1)
         finally:
