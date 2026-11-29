@@ -17,6 +17,11 @@ from aethrion.security import require_api_token
 from aethrion.connect import ConnectStore, ConnectorPrincipal, Operation
 from aethrion.connect.identity import ConnectIdentityStore
 from aethrion.connect.oauth import OAuthManager, OAuthError
+from aethrion.connect.runtime import build_connect_service
+from aethrion.connect.contracts import (
+    ConnectorAlreadyProcessing, ConnectorCredentialExpired, ConnectorCredentialMissing,
+    ConnectorError, ConnectorPermissionDenied, ConnectorRequest, Operation,
+)
 from aethrion import openai_compat
 from fastapi.responses import JSONResponse
 from aethrion.visual_safety import require_visual_output_allow, VisualSafetyError
@@ -602,10 +607,10 @@ def connect_revoke_permission(
 def connect_providers():
     return {
         "providers": [
-            {"id": "gmail", "oauth_supported": True, "execution_ready": False},
-            {"id": "outlook", "oauth_supported": True, "execution_ready": False},
-            {"id": "google_calendar", "oauth_supported": True, "execution_ready": False},
-            {"id": "google_drive", "oauth_supported": True, "execution_ready": False},
+            {"id": "gmail", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
+            {"id": "outlook", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
+            {"id": "google_calendar", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
+            {"id": "google_drive", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
             {"id": "imap_smtp", "oauth_supported": False, "execution_ready": False},
         ]
     }
@@ -688,6 +693,51 @@ def connect_disconnect(
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
+
+@app.post("/connect/execute")
+def connect_execute(
+    body: dict[str, Any],
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    """Execute one allowlisted provider action after exact per-user permission checks."""
+    try:
+        operation = Operation(body.get("operation"))
+        request = ConnectorRequest(
+            provider=body.get("provider"),
+            operation=operation,
+            action=body.get("action"),
+            resource_scope=body.get("resource_scope"),
+            payload=body.get("payload", {}),
+            idempotency_key=body.get("idempotency_key"),
+        )
+        result = build_connect_service().execute(principal, request)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid CONNECT request contract.") from exc
+    except ConnectorPermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ConnectorCredentialMissing as exc:
+        raise HTTPException(status_code=409, detail="Connect the provider account before executing this action.") from exc
+    except ConnectorCredentialExpired as exc:
+        raise HTTPException(status_code=401, detail="Provider authorization expired; reconnect the account.") from exc
+    except ConnectorAlreadyProcessing as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ConnectorError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"CONNECT execution unavailable: {type(exc).__name__}") from exc
+    return JSONResponse(
+        {
+            "provider": result.provider,
+            "action": result.action,
+            "operation": result.operation.value,
+            "request_id": result.request_id,
+            "content_trust": "untrusted_provider_data",
+            "data": result.data,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.get("/connect/status")
 def connect_status():
     try:
@@ -701,6 +751,6 @@ def connect_status():
         "available_providers": [],
         "oauth_providers": ["gmail", "outlook", "google_calendar", "google_drive"],
         "planned_providers": ["imap_smtp"],
-        "provider_execution_enabled": False,
-        "note": "OAuth authorization foundation is installed; provider API adapters and UI are still pending.",
+        "provider_execution_enabled": configured,
+        "note": "Provider adapters are installed; live account tests, file-content streaming and the management UI remain pending.",
     }
