@@ -408,11 +408,16 @@ def audio_vocode(request: dict[str, Any]):
     mel = request.get("mel")
     if not isinstance(mel, list) or not 1 <= len(mel) <= 1200:
         raise HTTPException(status_code=400, detail="mel must contain between 1 and 1200 frames.")
-    if any(not isinstance(row, list) or len(row) != 80 for row in mel):
-        raise HTTPException(status_code=400, detail="Each mel frame must contain exactly 80 bins.")
+    runtime = providers.get("runtime")
+    try:
+        mel_bins = int(runtime.registry.resolve("vocoder").model_config.get("mel_bins", 80))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="VOCODER model configuration is unavailable.") from exc
+    if any(not isinstance(row, list) or len(row) != mel_bins for row in mel):
+        raise HTTPException(status_code=400, detail=f"Each mel frame must contain exactly {mel_bins} bins.")
     path = None
     try:
-        result = router.dispatch(Capability.VOCODER.value, CapabilityRequest("", {"mel": mel}))
+        result = router.dispatch(Capability.VOCODER.value, CapabilityRequest("vocode supplied mel", {"mel": mel}))
         path = Path(result.output["audio_path"])
         return Response(
             content=path.read_bytes(), media_type="audio/wav",
