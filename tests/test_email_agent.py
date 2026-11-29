@@ -28,7 +28,7 @@ class EmailAgentTests(unittest.TestCase):
         self.adapter = FakeAdapter()
         self.registry.register(self.adapter)
         self.connect = ConnectService(self.store, self.registry)
-        self.principal = ConnectorPrincipal("user-1")
+        self.principal = ConnectorPrincipal("user-1", actor_id="email_agent")
         self.connect.connect_credential(self.principal, "gmail", {"access_token": "fake-token"})
         self.agent = EmailAgent(
             connect=self.connect, principal=self.principal,
