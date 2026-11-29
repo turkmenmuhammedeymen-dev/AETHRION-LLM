@@ -95,12 +95,13 @@ class ConnectService:
             rendered_result = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
             if len(rendered_result.encode("utf-8")) > 64_000:
                 raise ConnectorError("Connector adapter result exceeds the 64 KiB response budget.")
-            forbidden_keys = {"access_token", "refresh_token", "id_token", "client_secret",
-                              "password", "authorization", "set-cookie", "cookie"}
+            forbidden_keys = {"accesstoken", "refreshtoken", "idtoken", "clientsecret",
+                              "password", "authorization", "setcookie", "cookie", "apikey", "secretkey"}
             def reject_secret_fields(value: Any) -> None:
                 if isinstance(value, dict):
                     for key, child in value.items():
-                        if isinstance(key, str) and key.lower().replace("-", "_") in forbidden_keys:
+                        normalized = "".join(ch for ch in key.lower() if ch.isalnum()) if isinstance(key, str) else ""
+                        if normalized in forbidden_keys:
                             raise ConnectorError("Connector adapter attempted to return credential material.")
                         reject_secret_fields(child)
                 elif isinstance(value, list):
