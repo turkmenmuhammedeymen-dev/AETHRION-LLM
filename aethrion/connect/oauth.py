@@ -239,6 +239,51 @@ class OAuthManager:
             "credentials_exposed": False,
         }
 
+    def complete_callback(
+        self, provider_id: str, *, state: str, code: str
+    ) -> dict[str, Any]:
+        """Complete the browser callback using the unguessable, one-time user-bound state."""
+        if not isinstance(code, str) or not code or len(code) > 4096:
+            raise OAuthExchangeError("Authorization code is invalid.")
+        config, client_id, client_secret, redirect_uri = self._config(provider_id)
+        consumed = self.store.consume_oauth_state_for_callback(state, provider_id, redirect_uri)
+        if consumed is None:
+            raise OAuthExchangeError("OAuth state is invalid, expired, already used or bound to another provider.")
+        user_id, verifier = consumed
+        payload = self._post(config.token_endpoint, {
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "code_verifier": verifier,
+        })
+        access_token, refresh_token, expires_in, scope = self._validate_token_payload(payload)
+        if not scope:
+            raise OAuthExchangeError("Provider omitted granted scope metadata; refusing to assume consent.")
+        granted_scopes = set(scope.split())
+        required_scopes = set(config.scopes) - {"offline_access"}
+        if not required_scopes.issubset(granted_scopes):
+            raise OAuthExchangeError("Provider did not grant every required least-privilege scope.")
+        if "offline_access" in config.scopes:
+            granted_scopes.add("offline_access")
+        now = time.time()
+        self.store.put_credential(user_id, provider_id, "oauth", {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": "Bearer",
+            "scope": sorted(granted_scopes),
+            "expires_at": now + expires_in,
+            "connected_at": now,
+        })
+        return {
+            "provider": provider_id,
+            "connected": True,
+            "scopes": sorted(granted_scopes),
+            "expires_at": now + expires_in,
+            "credentials_exposed": False,
+        }
+
     def refresh(self, principal: ConnectorPrincipal, provider_id: str) -> dict[str, Any]:
         if not isinstance(principal, ConnectorPrincipal):
             raise TypeError("A trusted authenticated principal is required.")
