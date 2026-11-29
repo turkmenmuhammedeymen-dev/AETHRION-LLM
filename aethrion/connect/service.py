@@ -15,12 +15,12 @@ from .store import ConnectStore
 
 ACTION_SCOPES = {
     ("gmail", "list_messages"): ("read", "mailbox:read"),
-    ("gmail", "get_message"): ("read", "mailbox:read"),
+    ("gmail", "get_thread"): ("read", "mailbox:read"),
     ("gmail", "create_draft"): ("draft", "mailbox:draft"),
     ("gmail", "send_message"): ("send", "mailbox:send"),
     ("gmail", "reply_to_thread"): ("send", "mailbox:send"),
     ("gmail", "modify_labels"): ("modify", "mailbox:modify"),
-    ("gmail", "delete_message"): ("delete", "mailbox:delete"),
+    ("gmail", "trash_message"): ("delete", "mailbox:delete"),
     ("outlook", "list_messages"): ("read", "mailbox:read"),
     ("outlook", "get_message"): ("read", "mailbox:read"),
     ("outlook", "create_draft"): ("draft", "mailbox:draft"),
