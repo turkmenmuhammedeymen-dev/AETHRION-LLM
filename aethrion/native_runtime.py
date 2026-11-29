@@ -341,18 +341,20 @@ class NativeModelRuntime:
     @torch.no_grad()
     def vocode_mel(self, mel: Any, output_path: str | Path | None = None) -> Path:
         """Convert a bounded TTS mel-spectrogram to WAV with the standalone VOCODER."""
-        model = self.model("vocoder")
         try:
             array = np.asarray(mel, dtype=np.float32)
         except (TypeError, ValueError) as exc:
             raise ValueError("mel must be a numeric [frames, mel_bins] array.") from exc
         if (
             array.ndim != 2 or array.shape[0] < 1 or array.shape[0] > 1200
-            or array.shape[1] != int(model.mel_bins)
+            or array.shape[1] < 16 or array.shape[1] > 128
             or not np.isfinite(array).all()
             or np.max(np.abs(array)) > 100.0
         ):
-            raise ValueError("mel must be finite [1..1200, mel_bins] data within the supported numeric range.")
+            raise ValueError("mel must be finite [1..1200, 16..128] data within the supported numeric range.")
+        model = self.model("vocoder")
+        if array.shape[1] != int(model.mel_bins):
+            raise ValueError("mel bin count does not match the released VOCODER model.")
         tensor = torch.from_numpy(array.T.copy()).unsqueeze(0).to(self.device)
         waveform = model(tensor)[0]
         if (
