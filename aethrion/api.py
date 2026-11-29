@@ -1011,5 +1011,5 @@ def connect_status():
         "oauth_providers": ["gmail", "outlook", "google_calendar", "google_drive"],
         "planned_providers": [],
         "provider_execution_enabled": configured,
-        "note": "Google/Microsoft and IMAP/SMTP adapters are installed; live account verification, large-file streaming and the management UI remain pending.",
+        "note": "Google/Microsoft and IMAP/SMTP adapters plus the authenticated Space management UI are installed; live account verification and large-file streaming remain pending.",
     }
