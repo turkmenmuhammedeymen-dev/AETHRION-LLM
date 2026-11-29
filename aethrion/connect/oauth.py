@@ -110,10 +110,20 @@ class OAuthManager:
             parsed_redirect.scheme == "http"
             and parsed_redirect.hostname in {"localhost", "127.0.0.1"}
         )
+        expected_path = f"/connect/oauth/callback/{provider_id}"
         if (
-            parsed_redirect.scheme != "https" and not local_development
-        ) or not parsed_redirect.hostname or parsed_redirect.username or parsed_redirect.password or parsed_redirect.fragment:
-            raise OAuthConfigurationError("OAuth redirect URI must use HTTPS (exact localhost hosts are allowed for development).")
+            (parsed_redirect.scheme != "https" and not local_development)
+            or not parsed_redirect.hostname
+            or parsed_redirect.username
+            or parsed_redirect.password
+            or parsed_redirect.fragment
+            or parsed_redirect.query
+            or parsed_redirect.path.rstrip("/") != expected_path
+        ):
+            raise OAuthConfigurationError(
+                "OAuth redirect URI must use HTTPS, contain no credentials/query/fragment, "
+                "and use the registered /connect/oauth/callback/{provider} path."
+            )
         return config, client_id, client_secret, redirect_uri
 
     @staticmethod
