@@ -6,7 +6,7 @@ from typing import Any
 
 from .contracts import (
     ConnectorAlreadyProcessing, ConnectorCredentialMissing, ConnectorError,
-    ConnectorPermissionDenied, ConnectorPrincipal, ConnectorRequest, ConnectorResult,
+    ConnectorPermissionDenied, ConnectorPrincipal, ConnectorRequest, ConnectorResult, Operation,
 )
 from .registry import ConnectorRegistry
 from .store import ConnectStore
@@ -51,6 +51,23 @@ class ConnectService:
         if not isinstance(principal, ConnectorPrincipal):
             raise TypeError("A trusted ConnectorPrincipal is required.")
         return self.store.revoke(principal.user_id, provider, operation, resource_scope)
+
+    def has_permission(self, principal: ConnectorPrincipal, provider: str, operation: Operation, resource_scope: str) -> bool:
+        if not isinstance(principal, ConnectorPrincipal) or not isinstance(operation, Operation):
+            raise TypeError("A trusted principal and typed Operation are required.")
+        return self.store.has_grant(
+            principal.user_id, provider, operation.value, resource_scope
+        )
+
+    def consume_rate_limit(
+        self, principal: ConnectorPrincipal, provider: str, bucket_key: str,
+        *, limit: int, window_seconds: int,
+    ) -> bool:
+        if not isinstance(principal, ConnectorPrincipal):
+            raise TypeError("A trusted ConnectorPrincipal is required.")
+        return self.store.consume_rate_limit(
+            principal.user_id, provider, bucket_key, limit=limit, window_seconds=window_seconds
+        )
 
     def execute(self, principal: ConnectorPrincipal, request: ConnectorRequest) -> ConnectorResult:
         if not isinstance(principal, ConnectorPrincipal):

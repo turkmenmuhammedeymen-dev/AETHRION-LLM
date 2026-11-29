@@ -89,6 +89,21 @@ class ConnectCoreTests(unittest.TestCase):
         with self.assertRaises(ConnectorError):
             self.service.execute(self.alice, self.request)
 
+    def test_rate_limits_are_persistent_and_scoped_per_user_and_bucket(self):
+        for _ in range(2):
+            self.assertTrue(self.service.consume_rate_limit(
+                self.alice, "fake-mail", "sender:one", limit=2, window_seconds=3600
+            ))
+        self.assertFalse(self.service.consume_rate_limit(
+            self.alice, "fake-mail", "sender:one", limit=2, window_seconds=3600
+        ))
+        self.assertTrue(self.service.consume_rate_limit(
+            self.alice, "fake-mail", "sender:two", limit=2, window_seconds=3600
+        ))
+        self.assertTrue(self.service.consume_rate_limit(
+            self.bob, "fake-mail", "sender:one", limit=2, window_seconds=3600
+        ))
+
     def test_disconnect_removes_only_selected_users_credential(self):
         self.service.connect_credential(self.alice, "fake-mail", {"access_token": "alice"})
         self.service.connect_credential(self.bob, "fake-mail", {"access_token": "bob"})

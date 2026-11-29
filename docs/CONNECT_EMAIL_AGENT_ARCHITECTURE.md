@@ -69,3 +69,20 @@ The initial core is not a production connector release. Before live use, the fol
 8. Deployment secrets, database persistence/backup, key rotation and operational monitoring.
 
 Until these gates pass, the project must report CONNECT as core implemented / providers unavailable, and EMAIL_AGENT as not yet connected. No real mailbox is read and no real email is sent by these tests.
+
+
+## EMAIL_AGENT core implementation status
+
+The current EMAIL_AGENT core in `aethrion/email_agent.py` provides:
+- A typed email/thread message contract.
+- Suppression of self-messages, auto-generated replies, bulk/list mail and no-reply senders.
+- Conservative review routing for legal, financial, credential, sensitive-data and attachment cases.
+- Prompt construction that clearly delimits incoming email and thread text as untrusted.
+- Native AETHRION CHAT inference injection; model unavailability returns an explicit status and never falls back to another LLM.
+- Verified EMSYLLIS facts as the only project knowledge supplied to generation.
+- Automatic CONNECT-routed replies for routine inbound messages, with exact `gmail/send/mailbox:send` permission and persistent message idempotency.
+- CHAT-requested outgoing draft generation without sending.
+- Outgoing draft sending only after an explicit user send action.
+- Response checks for prohibited commitments, credential-like strings, control characters and oversized output.
+
+This is a policy/orchestration core with mock-provider tests. It is not yet a live mail service: there is no Gmail OAuth flow, Gmail API adapter, mailbox polling/push listener, real thread retrieval, FastAPI endpoint, user-facing CONNECT UI or deployment secret wiring in this change. Do not connect a real mailbox or advertise autonomous email handling as available until those integrations and end-to-end tests are complete.
