@@ -39,7 +39,9 @@ implemented, tested and release-gated. Text SAFE alone cannot review those files
 
 Deterministic document creation and text extraction are available as software
 utilities; they are not a trained document-understanding model. Uploaded
-project code is not executed. Training is not started from the Space UI.
+project code is not executed. Visiting the Space does not start training;
+the owner-only panel can start bounded, approval-gated training sessions.
+External agents should read the root-level agents.md instructions before use.
 
 Cross-product integration plans for Vizyon2026/AETHRION, SENTRIX and
 TdevKuantum are tracked in the repository's
