@@ -710,9 +710,7 @@ def connect_revoke_permission(
 
 
 
-@app.get("/connect/permissions")
-def connect_list_permissions(principal: ConnectorPrincipal = Depends(_connect_principal)):
-    return {"permissions": _connect_store().list_grants(principal.user_id)}
+
 
 
 
