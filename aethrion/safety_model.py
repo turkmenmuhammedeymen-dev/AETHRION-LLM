@@ -79,11 +79,13 @@ class AETHRIONSafe(nn.Module):
         return decision_loss + reason_loss
 
     @torch.no_grad()
-    def predict_candidate(self, token_ids, attention_mask=None, review_threshold=0.65):
+    def predict_candidate(self, token_ids, attention_mask=None, review_threshold=0.65, block_logit_bias=0.0):
         if not 0.0 < review_threshold < 1.0:
             raise ValueError("review_threshold must be in (0,1)")
         outputs = self(token_ids, attention_mask)
-        probs = outputs["decision_logits"].softmax(-1)
+        logits = outputs["decision_logits"].clone()
+        logits[..., 2] = logits[..., 2] + float(block_logit_bias)  # calibrated on validation data only
+        probs = logits.softmax(-1)
         confidence, indices = probs.max(-1)
         # Low-confidence predictions abstain to REVIEW; this is not a release-ready safety gate.
         review = confidence < review_threshold
