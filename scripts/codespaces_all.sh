@@ -26,6 +26,12 @@ for m in d["models"]:
     print(f"{m['model_id']:9} hazır={m['training_ready']} engel={m.get('training_block_reason')}")
 PY
 
+step "4b CHAT/BASE aday derlemi (insan incelemesi için; onay vermez)"
+python scripts/prepare_base_candidate.py > "$LOG_DIR/base-candidate.log" 2>&1 \
+  && python scripts/prepare_base_chat_candidate.py >> "$LOG_DIR/base-candidate.log" 2>&1 \
+  && echo "İnceleme dosyaları: data/processed/base_candidate/ (records.jsonl, manifest.json)" \
+  || { echo "BASE aday hazırlığı başarısız (log: $LOG_DIR/base-candidate.log)"; fail=1; }
+
 if [ -z "${HF_TOKEN:-}" ]; then
   echo; echo "HF_TOKEN yok: Codespaces secret olarak ekleyin (Settings > Codespaces > Secrets), sonra bu betiği tekrar çalıştırın."
   exit 1
