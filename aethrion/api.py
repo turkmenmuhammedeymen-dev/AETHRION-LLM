@@ -232,7 +232,10 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
     return router,providers
 
 app=FastAPI(title="AETHRION-LLM API",version="0.4.0")
-router,providers=build_router()
+_api_or_space_auth_configured = bool(os.environ.get("AETHRION_API_TOKEN")) or (
+    bool(os.environ.get("AETHRION_SPACE_USERNAME")) and bool(os.environ.get("AETHRION_SPACE_PASSWORD"))
+)
+router,providers=build_router(allow_local_model=_api_or_space_auth_configured)
 
 @app.get("/health")
 def health(): return {"status":"ok","service":"AETHRION-LLM","version":"0.3.0"}
@@ -435,7 +438,7 @@ async def audio_transcriptions(file:UploadFile=File(...)):
 @app.post("/audio/vocode", dependencies=[Depends(require_api_token)])
 def audio_vocode(request: dict[str, Any]):
     if Capability.VOCODER.value not in router.available():
-        raise HTTPException(status_code=503, detail="AETHRION-VOCODER is not trained and released with its TTS, ASR and SAFE dependencies.")
+        raise HTTPException(status_code=503, detail="AETHRION-VOCODER is not trained and released with its ASR and SAFE dependencies.")
     mel = request.get("mel")
     if not isinstance(mel, list) or not 1 <= len(mel) <= 1200:
         raise HTTPException(status_code=400, detail="mel must contain between 1 and 1200 frames.")
@@ -1011,5 +1014,5 @@ def connect_status():
         "oauth_providers": ["gmail", "outlook", "google_calendar", "google_drive"],
         "planned_providers": [],
         "provider_execution_enabled": configured,
-        "note": "Google/Microsoft and IMAP/SMTP adapters plus the authenticated Space management UI are installed; live account verification and large-file streaming remain pending.",
+        "note": "Google/Microsoft and IMAP/SMTP adapters plus the authenticated Space management UI are installed; live account verification, large-file streaming and inbound email webhooks remain pending.",
     }

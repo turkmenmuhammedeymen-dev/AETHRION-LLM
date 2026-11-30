@@ -50,8 +50,11 @@ def connect_status_ui(request: gr.Request):
         ]
         grants = store.list_grants(principal.user_id)
         lines = ["### CONNECT status", f"- User scope: {principal.user_id}",
-                 "- Adapters: " + ", ".join(service.registry.available())]
-        lines.extend(f"- {provider}: {'connected' if connected else 'not connected'}" for provider, connected in connections)
+                 "- Installed adapters: " + ", ".join(provider for provider, _ in connections)]
+        lines.extend(
+            f"- {provider}: {'credential stored' if connected else 'not connected'}"
+            for provider, connected in connections
+        )
         lines.append(f"- Actor-scoped permissions: {len(grants)}")
         for item in grants:
             lines.append(f"  - {item['actor_id']} · {item['provider']} · {item['operation']} · {item['resource_scope']}")
@@ -107,10 +110,10 @@ def connect_imap_ui(username, password, imap_host, smtp_host, smtp_port, request
         store.put_credential(principal.user_id, "imap_smtp", "oauth", credential)
         adapter.execute(operation=Operation.READ, action="verify_connection", payload={},
                         credential=credential, user_id=principal.user_id)
-        return "IMAP/SMTP verified. Credentials are encrypted in CONNECT."
+        return "IMAP/SMTP verified. Credentials are encrypted in CONNECT.", ""
     except Exception as exc:
         store.delete_credential(principal.user_id, "imap_smtp")
-        return f"IMAP/SMTP connection failed: {type(exc).__name__}"
+        return f"IMAP/SMTP connection failed: {type(exc).__name__}", ""
 
 
 def connect_activity_ui(request: gr.Request):
@@ -159,9 +162,10 @@ def email_agent_send_ui(provider, request_id, recipient, subject, body, confirm,
     try:
         result = _build_space_email_agent(request, provider).send_outgoing_draft(
             request_id=request_id, recipient=recipient, subject=subject, body=body, explicit_user_send=True)
-        return "Email sent." if result.status == "sent" else (result.reason or result.status)
+        status = "Email sent." if result.status == "sent" else (result.reason or result.status)
+        return status, gr.update(value=False)
     except Exception as exc:
-        return f"EMAIL_AGENT send failed: {type(exc).__name__}"
+        return f"EMAIL_AGENT send failed: {type(exc).__name__}", gr.update(value=False)
 
 
 def _remote_disabled_message():
@@ -798,7 +802,7 @@ with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.them
                 gr.Button("Verify and connect IMAP/SMTP").click(
                     connect_imap_ui,
                     inputs=[imap_user, imap_password, imap_host, smtp_host, smtp_port],
-                    outputs=imap_result,
+                    outputs=[imap_result, imap_password],
                 )
                 gr.Markdown("#### Model-specific permissions")
                 with gr.Row():
@@ -862,7 +866,7 @@ with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.them
                     email_agent_send_ui,
                     inputs=[email_provider, email_request_id, email_recipient,
                             email_subject, email_body, email_confirm],
-                    outputs=email_send_status,
+                    outputs=[email_send_status, email_confirm],
                 )
         with gr.Tab("Audio"):
             a=gr.Audio(sources=["microphone","upload"],type="filepath")
