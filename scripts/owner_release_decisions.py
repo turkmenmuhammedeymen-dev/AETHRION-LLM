@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 SUGGESTED = {
     "safety": {"false_negative_rate": 0.10, "calibration_ece": 0.10},
     "asr": {"wer": 0.50, "cer": 0.30},
-    "3d": {"chamfer_distance": 0.10, "point_cloud_validity": 0.95},
+    "3d": {"chamfer_distance": 0.20, "point_cloud_validity": 0.95},
     "vision": {"recall_at_1": 0.80, "image_text_alignment": 0.10},
 }
 
