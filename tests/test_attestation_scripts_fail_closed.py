@@ -33,13 +33,13 @@ class AttestationFailClosedTests(unittest.TestCase):
         # CHAT preparation is intentionally blocked; an absent manifest must remain absent.
         self.assertEqual(manifest.exists(), before[1] is not None)
 
-    def test_base_preparer_never_opens_training_gate(self):
+    def test_base_preparer_without_signing_key_never_opens_training_gate(self):
         manifest = ROOT / "data/processed/corpus_manifest.json"
         before = file_state(manifest)
         result = self.run_script("scripts/prepare_base.py")
         after = file_state(manifest)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("automatic owner attestation has been disabled", result.stderr)
+        self.assertIn("AETHRION_BASE_AUDIT_HMAC_KEY", result.stderr)
         self.assertEqual(before, after)
 
     def test_chat_ci_runner_does_not_invoke_automatic_attestation(self):

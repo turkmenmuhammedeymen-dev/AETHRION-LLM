@@ -26,6 +26,11 @@ STALE_RESUME_MARKERS = (
     "Specialist source/approval manifest changed; refusing unsafe resume.",
     "Specialist training settings changed; refusing a non-reproducible resume.",
     "BASE training settings changed; refusing a non-reproducible resume.",
+    "Checkpoint model config differs.",
+    "Training corpus changed; refusing unsafe resume.",
+    "Tokenizer changed; refusing unsafe resume.",
+    "Tokenizer provenance changed; refusing unsafe resume.",
+    "Approved train/validation/test split changed; refusing unsafe resume.",
 )
 CHECKPOINT_STATE_NAMES = (
     "checkpoint_last.pt", "checkpoint_last.pt.sha256",
