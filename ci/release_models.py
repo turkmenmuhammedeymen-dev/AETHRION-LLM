@@ -27,11 +27,13 @@ MEASURED = {
     "safety": {"false_negative_rate": "false_negative_rate", "calibration_ece": "calibration_ece"},
     "asr": {"wer": "wer", "cer": "cer"},
     "3d": {"chamfer_distance": "chamfer_distance", "point_cloud_validity": "point_cloud_validity"},
+    "vision": {"recall_at_1": "accuracy", "image_text_alignment": "alignment_margin"},
 }
 PROCESSORS = {
     "asr": {"sample_rate": 16000, "features": "log-mel", "decoding": "greedy CTC"},
     "3d": {"output": "normalized point cloud", "export": "OBJ"},
     "safety": {"decisions": ["ALLOW", "REVIEW", "BLOCK"]},
+    "vision": {"image_value_range": [-1.0, 1.0], "task": "image-text retrieval"},
 }
 
 

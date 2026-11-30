@@ -52,7 +52,10 @@ def _research_metrics(model, arrays, idx, device) -> dict[str, Any]:
         ranks.append(next(r for r, j in enumerate(order, 1) if i == j or groups[j] == groups[i]))
     ranks = np.asarray(ranks, dtype=np.float64)
     n = len(idx)
+    same = groups[:, None] == groups[None, :]
+    margins = [float(scores[i][same[i]].mean() - scores[i][~same[i]].mean()) for i in range(n) if (~same[i]).any()]
     return {"task_metrics": {"accuracy": float((ranks == 1).mean()), "majority_baseline_accuracy": float(1.0 / n),
+                             "alignment_margin": float(np.mean(margins)) if margins else 0.0,
                              "mrr": float((1.0 / ranks).mean()), "recall_at_5": float((ranks <= 5).mean()),
                              "support": int(n)}}
 
@@ -77,7 +80,10 @@ def _vision_metrics(model, arrays, idx, device) -> dict[str, Any]:
         ranks.append(next(r for r, j in enumerate(order, 1) if i == j or groups[j] == groups[i]))
     ranks = np.asarray(ranks, dtype=np.float64)
     n = len(idx)
+    same = groups[:, None] == groups[None, :]
+    margins = [float(scores[i][same[i]].mean() - scores[i][~same[i]].mean()) for i in range(n) if (~same[i]).any()]
     return {"task_metrics": {"accuracy": float((ranks == 1).mean()), "majority_baseline_accuracy": float(1.0 / n),
+                             "alignment_margin": float(np.mean(margins)) if margins else 0.0,
                              "mrr": float((1.0 / ranks).mean()), "recall_at_5": float((ranks <= 5).mean()),
                              "support": int(n)}}
 
