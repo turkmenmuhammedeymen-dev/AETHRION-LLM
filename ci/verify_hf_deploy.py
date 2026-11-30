@@ -1,6 +1,7 @@
 import hashlib
 import os
 import sys
+import time
 from pathlib import Path
 
 # Running `python ci/verify_hf_deploy.py` puts ci/ rather than the
@@ -13,6 +14,31 @@ if str(PROJECT_ROOT) not in sys.path:
 from huggingface_hub import HfApi, hf_hub_download
 
 from ci.hf_runtime import probe_gradio_config, wait_for_space_running
+
+
+def upload_folder_with_retry(
+    api: HfApi,
+    *,
+    sleep=time.sleep,
+    max_attempts: int = 4,
+    **kwargs,
+):
+    """Retry only transient Hugging Face Hub 5xx upload failures."""
+    for attempt in range(max_attempts):
+        try:
+            return api.upload_folder(**kwargs)
+        except Exception as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status not in {500, 502, 503, 504} or attempt + 1 >= max_attempts:
+                raise
+            delay = min(30, 5 * (2 ** attempt))
+            print(
+                f"HF_UPLOAD_RETRY attempt={attempt + 2}/{max_attempts} "
+                f"status={status} delay_seconds={delay}",
+                flush=True,
+            )
+            sleep(delay)
+    raise RuntimeError("Hugging Face upload retry loop exited unexpectedly.")
 
 
 def main() -> None:
@@ -32,7 +58,8 @@ def main() -> None:
     print(f"HF_AUTHENTICATED_USER={identity_name}", flush=True)
 
     try:
-        commit = api.upload_folder(
+        commit = upload_folder_with_retry(
+            api,
             folder_path="hf_space",
             repo_id=repo_id,
             repo_type="space",
@@ -47,10 +74,17 @@ def main() -> None:
             ],
         )
     except Exception as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status in {500, 502, 503, 504}:
+            detail = (
+                f"Hugging Face Hub returned HTTP {status} after transient retries. "
+                "Token authentication succeeded; retry after the Hub service recovers."
+            )
+        else:
+            detail = "Verify that HF_TOKEN has write access to vizyon2027/AETHRION-LLM."
         raise RuntimeError(
             "Hugging Face Space upload failed after token authentication "
-            f"({type(exc).__name__}): {exc}. Verify that HF_TOKEN has write "
-            "access to vizyon2027/AETHRION-LLM."
+            f"({type(exc).__name__}): {exc}. {detail}"
         ) from exc
 
     revision = getattr(commit, "oid", None)
