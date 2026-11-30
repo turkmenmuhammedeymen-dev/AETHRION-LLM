@@ -48,9 +48,10 @@ Those legacy product endpoints are not yet connected to released native
 checkpoints; no external provider fallback is enabled.
 
 See the [native-only model-family specification](https://github.com/turkmenmuhammedeymen-dev/AETHRION-LLM/blob/main/docs/NATIVE_ONLY_MODEL_FAMILY.md)
-for model-family status and completion criteria. Dataset approval remains
-fail-closed until source rights, privacy, provenance and quality checks are
-completed.
+for model-family status and completion criteria. Current specialist training
+manifests reference the 2026-11-26 owner self-attestation; technical data gates,
+asset validation, held-out evaluation and release review remain independent
+requirements.
 
 ## Current status (2026-11-26)
 
