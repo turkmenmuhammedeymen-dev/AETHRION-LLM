@@ -50,3 +50,10 @@ events.publish(user_id, "gmail", "new_message", message_id, data)  # 'delivered'
 
 Each `(user, provider, event_type, event_id)` is delivered at most once; a failed delivery is recorded and not
 retried automatically.
+
+## CHAT integration
+
+`aethrion.chat_orchestrator.orchestrate(..., connect=ConnectClient(...))`: calendar questions ("takvimimde ne
+var", "toplantılarım") are answered by `google_calendar.list_events` through CONNECT with the fixed `chat` actor.
+Missing connection or permission is reported to the user, never hidden. The Space chat builds this client for the
+logged-in Space user.
