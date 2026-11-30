@@ -39,6 +39,22 @@ def _is_stale_resume(result: Any) -> bool:
     return getattr(result, "returncode", 1) != 0 and any(marker in text for marker in STALE_RESUME_MARKERS)
 
 
+def _completed_for_current_data(directory: Path, config: dict, repo_root: Path, model: str) -> bool:
+    """True only if a pulled complete report matches the approved dataset hash and configured max_steps."""
+    try:
+        report = json.loads((Path(directory) / "training_report.json").read_text(encoding="utf-8"))
+        if report.get("status") != "training_complete_not_released" or report.get("steps") != config.get("max_steps"):
+            return False
+        if not (Path(directory) / "checkpoint_last.pt").is_file():
+            return False
+        from aethrion.specialist_data import validate_specialist_dataset
+        manifest = repo_root / "data" / "specialists" / "manifests" / f"{model}.json"
+        approval = validate_specialist_dataset(manifest, require_training_approval=True)
+        return report.get("dataset_sha256") == approval.get("dataset_sha256")
+    except Exception:
+        return False
+
+
 def quarantine_stale_checkpoint(directory: Path, model: str) -> list[str]:
     """Move incompatible local resume state aside (never deleted) so a fresh run can start."""
     import time
@@ -139,6 +155,11 @@ def run_session(model: str, steps: int, *, root: str | Path = ".", api: Any = No
             "note": "Training did not start because private artifact retrieval failed.",
             "trainer_tail": detail,
         }
+    if model != "chat" and _completed_for_current_data(directory, config, repo_root, model):
+        return {"model": model, "steps": steps, "pulled": pulled, "pushed": [], "trainer_ok": True,
+                "released": False, "progress": read_progress(directory), "already_complete": True,
+                "note": "Training already completed for the approved dataset and config; nothing retrained.",
+                "trainer_tail": "skipped: verified complete report matches current dataset and max_steps"}
     if model == "chat" and prepare_chat:
         # Deterministic, gate-checked BASE corpus + HMAC-signed audit + tokenizer (needs the Space secret key).
         prep = subprocess.run([sys.executable, "scripts/prepare_base.py"], cwd=str(repo_root),

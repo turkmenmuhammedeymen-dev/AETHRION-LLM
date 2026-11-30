@@ -79,3 +79,20 @@ def test_family_runner_forwards_sigterm_to_trainer(tmp_path):
     started = time.time()
     result = _run_forwarding_stop_signals([sys.executable, "-c", script], tmp_path)
     assert result.returncode == 0 and marker.read_text() == "1" and time.time() - started < 20
+
+
+def test_completed_matching_model_is_skipped_not_failed(tmp_path, monkeypatch):
+    out = _setup(tmp_path)
+    cfg = tmp_path / "configs" / "specialists" / "code.json"
+    cfg.write_text(json.dumps({"model_id": "code", "output_dir": "artifacts/models/code", "max_steps": 10}))
+    (out / "training_report.json").write_text(json.dumps(
+        {"status": "training_complete_not_released", "steps": 10, "dataset_sha256": "abc"}))
+    import aethrion.specialist_data as sd
+    monkeypatch.setattr(sd, "validate_specialist_dataset", lambda *a, **k: {"dataset_sha256": "abc"})
+    calls = []
+    r = ss.run_session("code", 3, root=tmp_path, api=Fake(), environ=ENV, runner=lambda *a, **k: calls.append(1))
+    assert r["trainer_ok"] and r["already_complete"] and r["progress"]["complete"] and calls == []
+    monkeypatch.setattr(sd, "validate_specialist_dataset", lambda *a, **k: {"dataset_sha256": "changed"})
+    r = ss.run_session("code", 3, root=tmp_path, api=Fake(), environ=ENV, runner=_fresh_trainer(out, calls),
+                       fresh_on_stale=True)
+    assert not r.get("already_complete") and calls
