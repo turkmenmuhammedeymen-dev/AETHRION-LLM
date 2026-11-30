@@ -29,6 +29,11 @@ import app as space
 
 
 assert isinstance(space.demo, gr.Blocks), "Gradio Blocks did not initialize"
+agent_file = SPACE_ROOT / "agents.md"
+assert agent_file.is_file(), "Space agent instructions are missing from the deployment bundle"
+agent_text = agent_file.read_text(encoding="utf-8")
+assert "Do not attempt to bypass authentication" in agent_text
+assert "A successful training session is not a model release" in agent_text
 assert space.SPACE_AUTH_ENABLED, "Authenticated smoke UI was not enabled"
 ui_config = space.demo.get_config_file()
 ui_text = str(ui_config)
