@@ -3,7 +3,7 @@
   "model_config": {
     "vocab_size": 4096,
     "max_length": 512,
-    "width": 128,
+    "width": 192,
     "layers": 4,
     "heads": 4,
     "reason_classes": 16,
@@ -11,10 +11,10 @@
   },
   "output_dir": "artifacts/models/safety",
   "seed": 42,
-  "max_steps": 1500,
+  "max_steps": 3000,
   "batch_size": 32,
-  "learning_rate": 0.0005,
-  "weight_decay": 0.01,
+  "learning_rate": 0.0003,
+  "weight_decay": 0.05,
   "grad_clip": 1,
   "eval_interval": 100,
   "save_interval": 100
