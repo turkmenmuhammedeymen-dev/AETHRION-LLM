@@ -2,7 +2,7 @@
 
 **Intelligence Without Limits.** AETHRION-LLM is a from-scratch model research and engineering project. Its native inference policy is local-only: AETHRION models must be initialized and trained by this project. It does not load third-party pretrained weights or silently fall back to hosted model APIs.
 
-> **Verified status (2026-11-25 audit):** 0 of 11 model-family data preflights are approved for training: the ten specialist families are intentionally blocked pending owner-level record review, rights/provenance/privacy/quality checks and modality-specific review; CHAT/BASE is separately blocked because its prepared corpus/tokenizer and provenance inputs are missing. The specialist datasets are small pilot sets, not production-scale corpora. All 11 registry entries remain `not_trained`; 0 models are release-ready. Passing software tests or a synthetic architecture preflight is not evidence of trained-model capability.
+> **Verified status (2026-11-30):** The live Space read-only readiness panel reported 10 of 11 model data gates as READY and CHAT/BASE as BLOCKED because its prepared corpus was not present in the preflight filesystem. READY means only that current data/approval checks passed; it does not mean training completed. The ten specialist manifests carry the project owner’s 2026-11-26 self-attestation (see docs/review/OWNER_DATA_REVIEW_ATTESTATION_2026-11-26.md); this is not an independent legal or asset-level audit. All 11 registry entries remain not_trained; 0 models are release-ready. Specialist datasets remain small pilot datasets with open modality-specific quality and evaluation work.
 
 ## Model family
 
