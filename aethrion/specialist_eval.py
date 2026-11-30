@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from aethrion.safety_calibration import apply_bias, choose_block_bias, rates
 from aethrion.specialist_data import validate_specialist_dataset
 from aethrion.specialist_train import (_build_model, _evaluate, _load_checkpoint, _to_batch,
                                        _validate_model_data_compatibility)
@@ -192,6 +193,32 @@ def _task_metrics(model, model_id, arrays, keys, idx, device, batch_size) -> dic
     return {"task_metrics": metrics}
 
 
+def _safety_logits(model, arrays, keys, idx, device, batch_size):
+    model.eval()
+    logits, labels = [], []
+    with torch.no_grad():
+        for start in range(0, len(idx), batch_size):
+            batch = _to_batch(arrays, keys, idx[start:start + batch_size], device)
+            out = model(batch["token_ids"], batch.get("attention_mask"))
+            logits.append(out["decision_logits"].cpu().numpy()); labels.append(batch["decision_labels"].cpu().numpy())
+    return np.concatenate(logits), np.concatenate(labels)
+
+
+def _safety_calibrated_metrics(model, arrays, keys, split, test_idx, device, batch_size) -> dict[str, Any]:
+    val_idx = np.flatnonzero(split == "validation")
+    if not len(val_idx) or not len(test_idx):
+        return {}
+    val_logits, val_y = _safety_logits(model, arrays, keys, val_idx, device, batch_size)
+    bias = choose_block_bias(val_logits, val_y)
+    test_logits, test_y = _safety_logits(model, arrays, keys, test_idx, device, batch_size)
+    at_zero = rates(test_y, apply_bias(test_logits, 0.0))
+    calibrated = rates(test_y, apply_bias(test_logits, bias))
+    return {"block_calibration": {
+        "block_logit_bias": bias, "chosen_on": "validation", "validation_support": int(len(val_idx)),
+        "test_without_bias": at_zero, "test_with_bias": calibrated,
+        "note": "Bias trades missed harmful content for over-blocking; both rates are reported. Not release-ready."}}
+
+
 def evaluate_specialist(config: dict[str, Any], manifest_path: str | Path, checkpoint_path: str | Path,
                         *, device: str = "cpu") -> dict[str, Any]:
     dev = torch.device(device)
@@ -235,6 +262,8 @@ def evaluate_specialist(config: dict[str, Any], manifest_path: str | Path, check
                  "independent quality, safety review and human approval remain required."),
     }
     report.update(_task_metrics(trained, model_id, arrays, keys, test_idx, dev, batch_size))
+    if model_id == "safety":
+        report.update(_safety_calibrated_metrics(trained, arrays, keys, split, test_idx, dev, batch_size))
     if model_id == "code" and approval.get("tokenizer_path"):
         report.update(_code_generation_metrics(trained, approval["tokenizer_path"], arrays, test_idx, dev))
     # Untrained model on the same metric: shows whether training adds anything beyond the architecture itself.

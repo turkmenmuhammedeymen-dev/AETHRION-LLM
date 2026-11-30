@@ -174,6 +174,18 @@ class SpecialistModelTests(unittest.TestCase):
         self.assertTrue(all(item in {"ALLOW", "REVIEW", "BLOCK"} for item in prediction["decision"]))
 
 
+    def test_safety_block_bias_only_makes_blocking_more_likely(self):
+        model = AETHRIONSafe(SafetyConfig(
+            vocab_size=300, max_length=16, width=32, layers=1, heads=4, reason_classes=5))
+        model.eval()
+        ids = torch.randint(0, 300, (16, 8))
+        with torch.no_grad():
+            plain = model.predict_candidate(ids, review_threshold=0.01)["decision"]
+            biased = model.predict_candidate(ids, review_threshold=0.01, block_logit_bias=50.0)["decision"]
+        self.assertTrue(all(b == "BLOCK" for b in biased))
+        self.assertEqual([i for i, d in enumerate(plain) if d == "BLOCK"],
+                         [i for i, d in enumerate(plain) if d == "BLOCK" and biased[i] == "BLOCK"])
+
     def test_safety_model_joint_loss_backpropagates_for_decisions_and_reasons(self):
         model = AETHRIONSafe(SafetyConfig(
             vocab_size=300, max_length=16, width=32, layers=1, heads=4,
