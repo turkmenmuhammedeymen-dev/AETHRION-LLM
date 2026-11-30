@@ -61,3 +61,9 @@ def test_training_summary_passes_only_when_all_selected_models_complete():
     assert report["overall_status"] == "all_models_completed_not_released"
     assert report["completed_count"] == 2
     assert report["released_count"] == 0
+
+
+def test_cpu_training_workflow_restarts_stale_checkpoints():
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1] / ".github/workflows/train-specialists-cpu.yml").read_text()
+    assert "--fresh-on-stale" in text
