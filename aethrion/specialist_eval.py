@@ -52,7 +52,10 @@ def _research_metrics(model, arrays, idx, device) -> dict[str, Any]:
         ranks.append(next(r for r, j in enumerate(order, 1) if i == j or groups[j] == groups[i]))
     ranks = np.asarray(ranks, dtype=np.float64)
     n = len(idx)
+    same = groups[:, None] == groups[None, :]
+    margins = [float(scores[i][same[i]].mean() - scores[i][~same[i]].mean()) for i in range(n) if (~same[i]).any()]
     return {"task_metrics": {"accuracy": float((ranks == 1).mean()), "majority_baseline_accuracy": float(1.0 / n),
+                             "alignment_margin": float(np.mean(margins)) if margins else 0.0,
                              "mrr": float((1.0 / ranks).mean()), "recall_at_5": float((ranks <= 5).mean()),
                              "support": int(n)}}
 
@@ -77,7 +80,10 @@ def _vision_metrics(model, arrays, idx, device) -> dict[str, Any]:
         ranks.append(next(r for r, j in enumerate(order, 1) if i == j or groups[j] == groups[i]))
     ranks = np.asarray(ranks, dtype=np.float64)
     n = len(idx)
+    same = groups[:, None] == groups[None, :]
+    margins = [float(scores[i][same[i]].mean() - scores[i][~same[i]].mean()) for i in range(n) if (~same[i]).any()]
     return {"task_metrics": {"accuracy": float((ranks == 1).mean()), "majority_baseline_accuracy": float(1.0 / n),
+                             "alignment_margin": float(np.mean(margins)) if margins else 0.0,
                              "mrr": float((1.0 / ranks).mean()), "recall_at_5": float((ranks <= 5).mean()),
                              "support": int(n)}}
 
@@ -142,7 +148,77 @@ def _code_generation_metrics(model, tokenizer_path, arrays, idx, device, max_new
                                 "note": "Syntax/definition validity only; behavioural pass@k needs per-task unit tests."}}
 
 
-def _task_metrics(model, model_id, arrays, keys, idx, device, batch_size) -> dict[str, Any]:
+def _edit_distance(a, b) -> int:
+    previous = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        current = [i]
+        for j, y in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (x != y)))
+        previous = current
+    return previous[-1]
+
+
+def _asr_metrics(model, arrays, idx, device, tokenizer_path=None) -> dict[str, Any]:
+    """Greedy CTC decoding on held-out audio; CER/WER against the reference transcript."""
+    decode = None
+    if tokenizer_path:
+        from aethrion.tokenizer import ByteBPETokenizer
+        tok = ByteBPETokenizer.load(tokenizer_path)
+        size = 256 + len(tok.merges)
+        decode = lambda ids: tok.decode([t for t in ids if 0 <= t < size])  # out-of-vocab ids count as deletions
+    model.eval()
+    blank = int(model.config.blank_id)
+    char_err = char_total = word_err = word_total = 0
+    with torch.no_grad():
+        for i in np.asarray(idx):
+            feats = torch.as_tensor(arrays["features"][i:i + 1], dtype=torch.float32, device=device)
+            lengths = torch.as_tensor(arrays["input_lengths"][i:i + 1], dtype=torch.long, device=device)
+            log_probs, out_lengths = model(feats, lengths)
+            best = log_probs[: int(out_lengths[0]), 0].argmax(-1).tolist()
+            hyp = [t for k, t in enumerate(best) if t != blank and (k == 0 or t != best[k - 1])]
+            ref = [int(t) for t in arrays["targets"][i][: int(arrays["target_lengths"][i])]]
+            hyp_text, ref_text = (decode(hyp), decode(ref)) if decode else (hyp, ref)
+            char_err += _edit_distance(list(hyp_text), list(ref_text)); char_total += max(len(ref_text), 1)
+            if decode:
+                hw, rw = hyp_text.split(), ref_text.split()
+                word_err += _edit_distance(hw, rw); word_total += max(len(rw), 1)
+    if not char_total:
+        return {}
+    metrics = {"cer": char_err / char_total, "support": int(len(idx)),
+               "decoding": "greedy CTC", "note": "Synthetic formant audio; not real-speech WER."}
+    if word_total:
+        metrics["wer"] = word_err / word_total
+    return {"task_metrics": metrics}
+
+
+def _point_cloud_metrics(model, arrays, idx, device, inference_steps: int = 20) -> dict[str, Any]:
+    """Text-conditioned generation vs held-out shapes: symmetric Chamfer distance and validity."""
+    from aethrion.model_3d import normalize_point_cloud
+    model.eval()
+    distances, valid = [], []
+    with torch.no_grad():
+        torch.manual_seed(0)
+        for i in np.asarray(idx):
+            tokens = torch.as_tensor(arrays["token_ids"][i:i + 1], dtype=torch.long, device=device)
+            generated = model.generate(tokens, inference_steps=min(inference_steps, model.config.diffusion_steps))[0]
+            target = normalize_point_cloud(torch.as_tensor(arrays["points"][i:i + 1], dtype=torch.float32, device=device))[0]
+            ok = bool(torch.isfinite(generated).all()) and float(generated.std()) > 1e-3
+            valid.append(ok)
+            if ok:
+                d = torch.cdist(generated, target)
+                distances.append(float(d.min(1).values.pow(2).mean() + d.min(0).values.pow(2).mean()))
+    if not valid:
+        return {}
+    return {"task_metrics": {"chamfer_distance": float(np.mean(distances)) if distances else float("inf"),
+                             "point_cloud_validity": float(np.mean(valid)), "support": int(len(valid)),
+                             "sampling": f"DDIM {inference_steps} steps, seed 0"}}
+
+
+def _task_metrics(model, model_id, arrays, keys, idx, device, batch_size, tokenizer_path=None) -> dict[str, Any]:
+    if model_id == "asr":
+        return _asr_metrics(model, arrays, idx, device, tokenizer_path)
+    if model_id == "3d":
+        return _point_cloud_metrics(model, arrays, idx, device)
     if model_id == "research":
         return _research_metrics(model, arrays, idx, device)
     if model_id == "vision":
@@ -261,13 +337,13 @@ def evaluate_specialist(config: dict[str, Any], manifest_path: str | Path, check
         "note": ("Held-out loss on synthetic first-party data only. Not a release decision; "
                  "independent quality, safety review and human approval remain required."),
     }
-    report.update(_task_metrics(trained, model_id, arrays, keys, test_idx, dev, batch_size))
+    report.update(_task_metrics(trained, model_id, arrays, keys, test_idx, dev, batch_size, approval.get("tokenizer_path")))
     if model_id == "safety":
         report.update(_safety_calibrated_metrics(trained, arrays, keys, split, test_idx, dev, batch_size))
     if model_id == "code" and approval.get("tokenizer_path"):
         report.update(_code_generation_metrics(trained, approval["tokenizer_path"], arrays, test_idx, dev))
     # Untrained model on the same metric: shows whether training adds anything beyond the architecture itself.
-    base_task = _task_metrics(baseline, model_id, arrays, keys, test_idx, dev, batch_size)
+    base_task = _task_metrics(baseline, model_id, arrays, keys, test_idx, dev, batch_size, approval.get("tokenizer_path"))
     if base_task:
         report["untrained_baseline_task_metrics"] = base_task["task_metrics"]
     return report
