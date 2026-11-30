@@ -4,8 +4,9 @@ name: aethrion
 
 # Keep only the newest CI/deploy attempt for each branch or PR.
 concurrency:
-  group: aethrion-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Manual training/audit runs get their own group so later pushes never cancel them.
+  group: aethrion-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 on:
   push:
