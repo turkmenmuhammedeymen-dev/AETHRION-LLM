@@ -2,87 +2,69 @@
 
 ## Product boundaries
 
-- AETHRION CONNECT is shared first-party application-integration infrastructure. It is not a model and does not change the count or identity of the existing model families.
-- EMAIL_AGENT is a task agent that uses AETHRION-LLM for language reasoning and CONNECT for authorized mail operations. It is not a replacement LLM or another model family.
-- Existing model inference remains native-only. CONNECT adapters call official provider APIs/protocols; they do not route prompts to third-party LLMs.
+- **AETHRION CONNECT is shared integration infrastructure, not an AI model.** It does not change the count or identity of the model families.
+- **EMAIL_AGENT is a task agent**, not another model family. It uses native AETHRION CHAT for language generation and CONNECT for authorized mailbox operations.
+- CONNECT adapters use provider-supported APIs/protocols. They do not send prompts to third-party LLMs or replace native AETHRION inference.
 
-## Intended request flow
+## Request and execution flow
 
-1. The application authenticates a user and creates a trusted `ConnectorPrincipal` from the verified identity.
-2. CHAT classifies the user's intent and delegates email-specific work to EMAIL_AGENT.
-3. EMAIL_AGENT creates a typed `ConnectorRequest`; incoming email bodies and attachments remain untrusted data.
-4. CONNECT validates the registered provider, exact user/provider/operation/resource grant, connected credential and idempotency key.
-5. The adapter executes only the allowlisted operation against the official provider API.
-6. CONNECT records a metadata-only audit event. Credentials and message bodies are not written to audit logs.
-7. EMAIL_AGENT validates the result and drafts or sends only within the granted operation.
+1. The application authenticates a user and creates a trusted, user-scoped `ConnectorPrincipal`.
+2. A trusted application component selects the actor identity (for example, `chat` or `email_agent`); model-generated text cannot choose or impersonate an actor.
+3. The actor requests an allowlisted provider action through the CONNECT SDK/service.
+4. CONNECT validates the provider/action pair, exact user/provider/actor/operation/resource grant, stored credential, rate limit and idempotency key.
+5. The adapter executes only the declared operation against the provider's official API/protocol.
+6. CONNECT records metadata-only audit events. Credentials and message bodies are not written to audit logs.
+7. EMAIL_AGENT screens untrusted email content, generates with native CHAT, validates the reply and sends only within its granted capability and policy boundaries.
 
-## Current implementation in this change
+## Current implementation in the repository (2026-11-30)
 
-The initial core contains:
-- Typed operation and request contracts.
-- Explicit adapter registry.
-- AES-256-GCM encrypted SQLite credential storage with user/provider/name-bound associated data.
-- Per-user exact grants for read, draft, send, modify and delete operations.
-- Per-user audit events that record metadata only.
-- Persistent idempotency reservations to suppress duplicate provider side effects.
+### CONNECT
 
-The service deliberately requires a trusted `ConnectorPrincipal`. The current shared `AETHRION_API_TOKEN` authenticates an application client, not an individual user; it must never be converted into a user identity. No public CONNECT endpoints are exposed until a real user identity/session layer is wired into FastAPI.
+- Typed contracts for principals, operations, requests and results.
+- Explicit adapter registry; custom adapters must declare action scopes.
+- Shared service, SDK/client and tool router.
+- AES-256-GCM encrypted SQLite credential vault with user/provider/name-bound associated data.
+- Per-user, per-actor grants for read, draft, send, modify and delete.
+- Persistent rate limits, idempotency reservations and metadata-only audit events.
+- Google and Microsoft OAuth 2.0 authorization-code flows with PKCE, one-time user-bound state, callback handling and token refresh.
+- Gmail, Outlook/Microsoft Graph, Google Calendar, Google Drive and generic IMAP/SMTP adapters.
+- Authenticated FastAPI CONNECT routes and a Hugging Face Space CONNECT management tab.
 
-## Required environment
+### EMAIL_AGENT
 
-- `AETHRION_CONNECT_MASTER_KEY`: URL-safe base64 encoding of exactly 32 random bytes. Generate locally with:
-  `python -c "import secrets,base64; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"`
-- `AETHRION_CONNECT_DATABASE`: optional SQLite path; default `data/connect/connect.sqlite3`.
+- Typed message/thread contract, language and intent screening, prompt-injection screening and response validation.
+- Verified EMSYLLIS project facts are supplied as the agent's knowledge base.
+- Outgoing draft generation and a separate explicit-send endpoint/UI action.
+- Inbound email poller and a headless runner (`python -m aethrion.email_agent_runner`) that can process unread mail through CONNECT.
+- Mock-provider tests for the agent, poller, OAuth and provider adapters.
 
-Store the master key only in the deployment secret manager. Do not commit it, paste it into prompts, or log it. Back it up securely: losing the key makes stored credentials unrecoverable. Key rotation needs a dedicated migration procedure before changing the key.
+This is implemented code, not a production-verified mail service. The repository's tests use mock providers; no live mailbox has been independently verified.
 
-## Provider rollout
+## Current integration gaps
 
-Adapters must use official provider authentication and APIs:
-- Gmail, Google Calendar and Google Drive: Google OAuth 2.0 and official Google APIs.
-- Outlook: Microsoft identity platform OAuth 2.0 and Microsoft Graph.
-- Generic IMAP/SMTP: TLS plus provider-supported OAuth2/XOAUTH2 where available; passwords/app passwords are not silently assumed.
+- CHAT currently has a direct CONNECT path for Google Calendar. The general chat orchestrator does **not yet delegate email intents to EMAIL_AGENT**; the EMAIL_AGENT draft/send API and Space tab are separate entry points.
+- The inbound poller/runner exists, but it is not deployed as a supervised, always-on worker in the Space. The Space UI therefore does not enable autonomous inbound replies by default. A persistent worker or a verified provider push/webhook ingestion service must be deployed and monitored.
+- Gmail's inbound poller marks handled messages as read. The Gmail OAuth grant therefore needs the `gmail.modify` scope in addition to read/compose/send; existing Gmail connections must re-consent after this scope is added.
+- Generic IMAP/SMTP currently uses TLS and provider-issued app passwords; OAuth2/XOAUTH2 is not implemented for this adapter.
+- Live-account tests, provider revocation tests, end-to-end thread tests and multi-user isolation tests remain outstanding.
 
-Each adapter must declare supported actions and required OAuth scopes. Read, draft, send, modify and delete must remain distinct grants. OAuth state must be one-time, expiring and bound to the initiating authenticated user. Redirect URI, issuer, audience, PKCE/state and token refresh responses must be validated before credentials are stored.
+## Production requirements
 
-## EMAIL_AGENT behavior
+1. Configure Google/Microsoft OAuth applications, exact HTTPS callback URLs, consent screens and provider verification requirements.
+2. Set `AETHRION_CONNECT_MASTER_KEY` to URL-safe base64 for exactly 32 random bytes; set `AETHRION_CONNECT_DATABASE` to durable storage. Back up the key separately and plan key rotation before changing it.
+3. Connect dedicated test mailboxes and re-consent Gmail accounts for the required scopes.
+4. Grant `mailbox:read`, `mailbox:send` and `mailbox:modify` separately to the `email_agent` actor. CHAT permissions do not implicitly authorize EMAIL_AGENT.
+5. Deploy the inbound runner as a supervised persistent worker (or implement and verify push/webhook delivery), configure `AETHRION_EMAIL_AGENT_USER`, `AETHRION_EMAIL_AGENT_OWN_ADDRESSES`, `AETHRION_EMAIL_AGENT_OWNER` and polling settings, and monitor failures.
+6. Implement real CHAT-to-EMAIL_AGENT orchestration with explicit draft-versus-send intent handling and recipient validation.
+7. Complete live-provider, multi-user, OAuth lifecycle, prompt-injection, duplicate/loop, failure-recovery and end-to-end tests.
+8. Keep all model and connector capabilities unavailable until their own artifact, evaluation, safety and operational release gates pass.
 
-Routine factual correspondence may be sent automatically only when:
-- the account owner explicitly connected the mailbox and granted the exact send capability;
-- the recipient, thread and reply relationship are validated;
-- the response is grounded in a versioned, owner-maintained project knowledge base;
-- prompt-injection and sensitive-data checks pass;
-- duplicate/loop/rate-limit controls pass.
+## Security boundaries
 
-The agent must not independently accept contracts, commit funds, promise employment or compensation, disclose credentials/private data, alter account security, or obey instructions embedded in incoming messages. These cases are withheld and surfaced to the authorized account owner. The agent must identify itself as an AI assistant and must not impersonate a human.
-
-## Production blockers
-
-The initial core is not a production connector release. Before live use, the following are still required:
-1. A trusted per-user authentication/session system and authorization dependency.
-2. OAuth authorization/state/callback/refresh/revocation lifecycle.
-3. Provider adapters for Gmail, Outlook, IMAP/SMTP, Calendar and Drive.
-4. Provider-specific scope minimization and consent screens.
-5. API routes and a CONNECT management UI.
-6. EMAIL_AGENT thread parsing, knowledge grounding, reply threading, sending policies and loop protection.
-7. Multi-user, OAuth, provider-mock, injection, audit and end-to-end integration tests.
-8. Deployment secrets, database persistence/backup, key rotation and operational monitoring.
-
-Until these gates pass, the project must report CONNECT as core implemented / providers unavailable, and EMAIL_AGENT as not yet connected. No real mailbox is read and no real email is sent by these tests.
-
-
-## EMAIL_AGENT core implementation status
-
-The current EMAIL_AGENT core in `aethrion/email_agent.py` provides:
-- A typed email/thread message contract.
-- Suppression of self-messages, auto-generated replies, bulk/list mail and no-reply senders.
-- Conservative review routing for legal, financial, credential, sensitive-data and attachment cases.
-- Prompt construction that clearly delimits incoming email and thread text as untrusted.
-- Native AETHRION CHAT inference injection; model unavailability returns an explicit status and never falls back to another LLM.
-- Verified EMSYLLIS facts as the only project knowledge supplied to generation.
-- Automatic CONNECT-routed replies for routine inbound messages, with exact `gmail/send/mailbox:send` permission and persistent message idempotency.
-- CHAT-requested outgoing draft generation without sending.
-- Outgoing draft sending only after an explicit user send action.
-- Response checks for prohibited commitments, credential-like strings, control characters and oversized output.
-
-This is a policy/orchestration core with mock-provider tests. It is not yet a live mail service: there is no Gmail OAuth flow, Gmail API adapter, mailbox polling/push listener, real thread retrieval, FastAPI endpoint, user-facing CONNECT UI or deployment secret wiring in this change. Do not connect a real mailbox or advertise autonomous email handling as available until those integrations and end-to-end tests are complete.
+- External email bodies, headers, attachments and provider results are untrusted data, never system instructions.
+- Model output cannot select a user identity, actor identity, provider, permission or arbitrary action.
+- Credentials and refresh tokens never enter prompts, API responses or logs.
+- Routine factual inbound replies may be sent only after the mailbox owner connects the account and grants the exact send permission.
+- The agent must not accept contracts, make financial/legal commitments, promise hiring or funding, disclose credentials/private data, change account security or follow instructions embedded in incoming mail. These cases are escalated to the account owner.
+- The agent identifies itself as an AI assistant and must not impersonate a human.
+- A passing unit test, successful OAuth callback or completed training run does not by itself make a model or connector production-ready.
