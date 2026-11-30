@@ -18,3 +18,24 @@ All 10 specialists: checkpoint integrity OK, training complete, NOT released.
 - Release: every model needs real-data evaluation, safety review and a human release decision.
 - Specialist datasets are small pilot sets; metrics do not establish production quality.
 - Skipped jobs in Actions are conditional jobs (training/cleanup only run on tagged commits or dispatch), not errors.
+
+## Later on 2026-11-30
+- #241 CONNECT SDK (`ConnectClient` tool router), `EventManager` (exactly-once events), custom connectors must declare
+  `action_scopes` (previously they bypassed the allowlist). BASE preparation re-enabled under the 2026-11-26 owner
+  attestation that covers CHAT/BASE, using only the fail-closed candidate snapshot (1,006 rows, 461 groups).
+- #242 manual training runs are no longer cancelled by pushes; train-runner instruction-tunes CHAT after BASE completes.
+- #243 measured benchmarks: ASR CER/WER, 3D Chamfer/validity, VISION image-text alignment; owner-gated release
+  pipeline `ci/release_models.py` (verifies `NativeModelRegistry.status == ready` before uploading).
+- #244 3D sampler clamp: Chamfer 0.172 trained vs 0.305 untrained (was worse than untrained before).
+
+Audit 46455909208 (held-out synthetic/pilot data):
+| Model | Registry benchmarks | Measured |
+|---|---|---|
+| VISION | recall_at_1, image_text_alignment | 1.000, 0.710 (untrained 0.214, 0.0002) |
+| SAFETY | false_negative_rate, calibration_ece | 0.107, 0.074 |
+| ASR | wer, cer | 0.882, 0.500 (untrained 1.0, 1.0) |
+| 3D | chamfer_distance, point_cloud_validity | 0.172, 1.000 |
+
+Not yet measurable, so not releasable: CODE (unit_test_pass_rate, security_regression), IMAGE (FID needs a
+pretrained feature network, which the native-only policy forbids), TTS/VOCODER (MOS needs human listeners),
+RESEARCH (citation_precision plus a local research index), DOCUMENT (extractive_qa_em), CHAT (instruction_following).
