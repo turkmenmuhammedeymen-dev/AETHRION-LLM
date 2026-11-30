@@ -16,11 +16,11 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "train-complete (resume ZeroGPU sessions until done), audit (read-only evaluation) or train-pilot"
+        description: "deploy (publish current main to the Space), train-complete (ZeroGPU training), audit (read-only evaluation), train-pilot or train-runner (CPU)"
         required: true
         default: audit
         type: choice
-        options: [audit, train-complete, train-pilot, train-runner, tune-chat, samples]
+        options: [deploy, audit, train-complete, train-pilot, train-runner, tune-chat, samples]
       models:
         description: "train-runner only: models to continue (space separated)"
         required: false
@@ -44,7 +44,7 @@ jobs:
       - run: python ci/space_smoke.py
       - run: python ci/run_model_family_audit.py --output /tmp/aethrion-model-family-readiness.json
   deploy:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy')
     needs: test
     runs-on: ubuntu-latest
     env:
