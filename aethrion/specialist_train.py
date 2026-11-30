@@ -31,8 +31,9 @@ _STOP_REQUESTED = False
 
 def _request_stop(signum, frame):
     global _STOP_REQUESTED
+    # Signal handlers must not write to buffered stdout/stderr: a signal can
+    # interrupt an in-progress print and cause a reentrant I/O RuntimeError.
     _STOP_REQUESTED = True
-    print(f"Stop requested (signal {signum}); checkpointing after the current step.", flush=True)
 
 
 def _manifest_repository_root(manifest_path: str | Path) -> Path:
@@ -555,6 +556,9 @@ def train_specialist(
             and step < config["max_steps"] - 1
         )
         pause_requested = _STOP_REQUESTED or session_limit_reached
+        if _STOP_REQUESTED:
+            # Log outside the signal handler, after the current training step.
+            print("Stop requested; checkpointing after the current step.", flush=True)
 
         if step % config["eval_interval"] == 0 or step == config["max_steps"] - 1 or pause_requested:
             last_validation = _evaluate(

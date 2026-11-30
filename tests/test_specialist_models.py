@@ -6,7 +6,7 @@ from aethrion.vision_model import AETHRIONVision, VisionConfig
 from aethrion.image_model import AETHRIONImageGenerator, ImageModelConfig
 from aethrion.asr_model import AETHRIONASR, ASRConfig
 from aethrion.tts_model import AETHRIONTTS, AETHRIONVocoder, TTSConfig
-from aethrion.model_3d import AETHRION3D, Model3DConfig, point_cloud_to_obj
+from aethrion.model_3d import AETHRION3D, Model3DConfig, normalize_point_cloud, point_cloud_to_obj
 from aethrion.research_model import AETHRIONResearch, ResearchConfig
 from aethrion.document_model import AETHRIONDocument, DocumentConfig
 from aethrion.safety_model import AETHRIONSafe, SafetyConfig
@@ -105,6 +105,33 @@ class SpecialistModelTests(unittest.TestCase):
         self.assertTrue(obj.startswith("# AETHRION point cloud"))
         self.assertEqual(sum(line.startswith("v ") for line in obj.splitlines()), 32)
 
+
+    def test_3d_generation_is_centered_and_bounded_with_outlier_resistance(self):
+        points = torch.randn(2, 64, 3)
+        points[0, 0] = torch.tensor([1000.0, -800.0, 500.0])
+        normalized = normalize_point_cloud(points)
+        self.assertEqual(tuple(normalized.shape), tuple(points.shape))
+        self.assertTrue(torch.isfinite(normalized).all().item())
+        self.assertLessEqual(float(torch.linalg.vector_norm(normalized, dim=-1).max()), 1.00001)
+        self.assertLess(float(torch.linalg.vector_norm(normalized[0, 0])), 1.00001)
+        self.assertGreater(float(torch.linalg.vector_norm(normalized[0, 1:], dim=-1).mean()), 0.1)
+        model = AETHRION3D(Model3DConfig(
+            vocab_size=300, width=32, points=32, layers=1, heads=4, diffusion_steps=20
+        ))
+        ids = torch.randint(0, 300, (1, 6))
+        generated = model.generate(ids, inference_steps=3)
+        self.assertLessEqual(float(torch.linalg.vector_norm(generated, dim=-1).max()), 1.00001)
+
+    def test_3d_normalizer_rejects_nonfinite_and_invalid_shapes(self):
+        with self.assertRaises(ValueError):
+            normalize_point_cloud(torch.zeros(3, 4))
+        with self.assertRaises(ValueError):
+            normalize_point_cloud(torch.tensor([[float("nan"), 0.0, 0.0]]))
+        with self.assertRaises(ValueError):
+            normalize_point_cloud(torch.zeros(4, 3), radius_quantile=0.2)
+        with self.assertRaises(ValueError):
+            normalize_point_cloud(torch.zeros(4, 3, dtype=torch.int64))
+
     def test_research_model_dual_encoder_loss_and_retrieval(self):
         model = AETHRIONResearch(ResearchConfig(
             vocab_size=300, max_length=16, width=32, layers=1, heads=4, embedding_dim=16
@@ -145,6 +172,47 @@ class SpecialistModelTests(unittest.TestCase):
         prediction = model.predict_candidate(ids)
         self.assertEqual(len(prediction["decision"]), 2)
         self.assertTrue(all(item in {"ALLOW", "REVIEW", "BLOCK"} for item in prediction["decision"]))
+
+
+    def test_safety_model_joint_loss_backpropagates_for_decisions_and_reasons(self):
+        model = AETHRIONSafe(SafetyConfig(
+            vocab_size=300, max_length=16, width=32, layers=1, heads=4,
+            reason_classes=16,
+        ))
+        ids = torch.randint(0, 300, (3, 8))
+        mask = torch.ones_like(ids)
+        outputs = model(ids, mask)
+        decisions = torch.tensor([0, 1, 2], dtype=torch.long)
+        reasons = torch.zeros((3, 16), dtype=torch.float32)
+        reasons[0, 0] = 1.0
+        reasons[1, 14] = 1.0
+        reasons[2, 1] = 1.0
+        loss = model.loss(outputs, decisions, reasons)
+        self.assertTrue(torch.isfinite(loss).item())
+        loss.backward()
+        self.assertIsNotNone(model.decision_head.weight.grad)
+        self.assertIsNotNone(model.reason_head.weight.grad)
+        self.assertTrue(torch.isfinite(model.decision_head.weight.grad).all().item())
+        self.assertTrue(torch.isfinite(model.reason_head.weight.grad).all().item())
+
+    def test_safety_candidate_abstains_to_review_below_confidence_threshold(self):
+        from unittest.mock import patch
+
+        model = AETHRIONSafe(SafetyConfig(
+            vocab_size=300, max_length=16, width=32, layers=1, heads=4,
+            reason_classes=16,
+        ))
+        ids = torch.ones((1, 4), dtype=torch.long)
+        uncertain = {
+            "decision_logits": torch.tensor([[0.1, 0.0, -0.1]]),
+            "reason_logits": torch.zeros((1, 16)),
+        }
+        with patch.object(model, "forward", return_value=uncertain):
+            prediction = model.predict_candidate(ids, review_threshold=0.65)
+        self.assertEqual(prediction["decision"], ["REVIEW"])
+        self.assertLess(float(prediction["confidence"][0]), 0.65)
+        with self.assertRaises(ValueError):
+            model.predict_candidate(ids, review_threshold=1.0)
 
 
 if __name__ == "__main__":

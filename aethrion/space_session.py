@@ -158,7 +158,11 @@ def run_session(model: str, steps: int, *, root: str | Path = ".", api: Any = No
                     "released": False,
                     "progress": {"status": "stale_checkpoint_incompatible_not_released", "step": None, "complete": False},
                     "note": "The stored checkpoint was trained on a different dataset/config and cannot be resumed.",
-                    "trainer_tail": (str(getattr(result, "stderr", "")) or str(getattr(result, "stdout", "")))[-1500:]}
+                    "trainer_exit_code": int(getattr(result, "returncode", 1)),
+                    "trainer_tail": (
+                        "STDOUT:\\n" + str(getattr(result, "stdout", "") or "")[-6000:]
+                        + "\\nSTDERR:\\n" + str(getattr(result, "stderr", "") or "")[-6000:]
+                    )}
         stale_replaced = quarantine_stale_checkpoint(directory, model)
         result = run(cmd[:], cwd=str(repo_root), capture_output=True, text=True, timeout=timeout)
     ok = getattr(result, "returncode", 1) == 0
@@ -173,10 +177,19 @@ def run_session(model: str, steps: int, *, root: str | Path = ".", api: Any = No
             "note": "Trainer output was not mirrored to the private artifact repository; no release was made.",
             "trainer_tail": detail,
         }
-    progress = read_progress(directory) if directory.is_dir() else {"status": "unknown", "step": None, "complete": False}
+    # A failed process must never inherit an old successful report from a previous run.
+    # Keep the old report on disk for forensics, but do not treat it as this session's result.
+    progress = (
+        read_progress(directory)
+        if ok and directory.is_dir()
+        else {"status": "training_failed_not_released", "step": None, "complete": False}
+    )
     stdout = str(getattr(result, "stdout", "") or "")
     stderr = str(getattr(result, "stderr", "") or "")
-    diagnostics = "\n".join(part for part in (stdout, stderr) if part.strip())
+    diagnostics = (
+        "STDOUT:\\n" + stdout[-6000:] + "\\nSTDERR:\\n" + stderr[-6000:]
+        if stdout or stderr else "Trainer produced no stdout or stderr."
+    )
     return {
         "model": model,
         "steps": steps,
@@ -188,5 +201,5 @@ def run_session(model: str, steps: int, *, root: str | Path = ".", api: Any = No
         "released": False,
         "progress": progress,
         "note": "A session is not a release; evaluation and human approval are still required.",
-        "trainer_tail": diagnostics[-1500:] if diagnostics else "Trainer produced no stdout or stderr.",
+        "trainer_tail": diagnostics,
     }

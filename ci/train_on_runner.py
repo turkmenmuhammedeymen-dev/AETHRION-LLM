@@ -29,6 +29,35 @@ def _has_verified_progress(progress: dict) -> bool:
     )
 
 
+def summarize_training(summary: dict, selected_models: list[str]) -> tuple[dict, bool]:
+    """A workflow is successful only when every selected model has a verified completion report."""
+    complete_count = sum(
+        isinstance(summary.get(model), dict)
+        and summary[model].get("ok") is True
+        and summary[model].get("complete") is True
+        for model in selected_models
+    )
+    failed_count = sum(
+        not isinstance(summary.get(model), dict) or summary[model].get("ok") is not True
+        for model in selected_models
+    )
+    incomplete_count = len(selected_models) - complete_count - failed_count
+    success = len(summary) == len(selected_models) and complete_count == len(selected_models)
+    report = {
+        "format": "aethrion-specialist-training-summary-v2",
+        "selected_model_count": len(selected_models),
+        "completed_count": complete_count,
+        "incomplete_count": incomplete_count,
+        "failed_count": failed_count,
+        "overall_status": "all_models_completed_not_released" if success else (
+            "training_failed_not_released" if failed_count else "training_incomplete_not_released"
+        ),
+        "released_count": 0,
+        "models": summary,
+    }
+    return report, success
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+", default=MODELS)
@@ -87,7 +116,7 @@ def main() -> int:
             valid_progress = _has_verified_progress(prog)
             if not res.get("trainer_ok") or not valid_progress:
                 print(f"[{model}] refusing unverified session: trainer_ok={res.get('trainer_ok')} progress={prog}", flush=True)
-                print(f"[{model}] trainer tail: {str(res.get('trainer_tail'))[-900:]}", flush=True)
+                print(f"[{model}] trainer tail: {str(res.get('trainer_tail'))[-12000:]}", flush=True)
                 failures += 1
                 # Unknown progress is a hard stop: repeating it only re-uploads the same artifact.
                 break
@@ -95,7 +124,8 @@ def main() -> int:
             state.update(ok=True, step=prog.get("step"), complete=bool(prog.get("complete")))
             if state["complete"]: break
         summary[model] = state
-    rendered = json.dumps(summary, ensure_ascii=False, indent=2)
+    report, all_complete = summarize_training(summary, list(a.models))
+    rendered = json.dumps(report, ensure_ascii=False, indent=2)
     print("SUMMARY", rendered, flush=True)
     if a.report:
         report_path = Path(a.report).resolve()
@@ -103,7 +133,15 @@ def main() -> int:
         temporary = Path(str(report_path) + ".tmp")
         temporary.write_text(rendered + "\n", encoding="utf-8")
         temporary.replace(report_path)
-    return 0 if all(v["ok"] for v in summary.values()) else 1
+    if not all_complete:
+        print(
+            "TRAINING INCOMPLETE: every selected model must have a verified "
+            "training_complete_not_released report.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
