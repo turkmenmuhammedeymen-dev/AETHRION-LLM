@@ -60,8 +60,10 @@ jobs:
           python -m pip install -e ".[data]"
       - name: Validate all ten specialist families without starting training
         run: |
+          set -o pipefail
           python ci/trigger_space_training.py --preflight-only \
-            --models code research safety vision image asr tts vocoder 3d document
+            --models code research safety vision image asr tts vocoder 3d document | tee specialist-preflight.log
+          grep -q "^PRE-FLIGHT PASSED:" specialist-preflight.log
 
   train-specialists:
     needs: preflight

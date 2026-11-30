@@ -197,6 +197,7 @@ class SpecialistModelTests(unittest.TestCase):
 
     def test_safety_candidate_abstains_to_review_below_confidence_threshold(self):
         from unittest.mock import patch
+
         model = AETHRIONSafe(SafetyConfig(
             vocab_size=300, max_length=16, width=32, layers=1, heads=4,
             reason_classes=16,
@@ -212,6 +213,7 @@ class SpecialistModelTests(unittest.TestCase):
         self.assertLess(float(prediction["confidence"][0]), 0.65)
         with self.assertRaises(ValueError):
             model.predict_candidate(ids, review_threshold=1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

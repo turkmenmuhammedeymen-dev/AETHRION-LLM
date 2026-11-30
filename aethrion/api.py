@@ -217,6 +217,8 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
                     if not isinstance(spoken_text, str) or not spoken_text.strip():
                         raise CapabilityUnavailable("Generated speech could not be transcribed for safety review.")
                     _require_safety_allow_chunks(runtime, spoken_text)
+                    if selected == Capability.VOCODER.value and isinstance(result, dict):
+                        result["transcript_for_safety"] = spoken_text
                 except Exception:
                     if isinstance(audio_path, str):
                         Path(audio_path).unlink(missing_ok=True)
@@ -1012,5 +1014,5 @@ def connect_status():
         "oauth_providers": ["gmail", "outlook", "google_calendar", "google_drive"],
         "planned_providers": [],
         "provider_execution_enabled": configured,
-        "note": "Google/Microsoft and IMAP/SMTP adapters are installed; live account verification, large-file streaming and inbound email webhooks remain pending.",
+        "note": "Google/Microsoft and IMAP/SMTP adapters plus the authenticated Space management UI are installed; live account verification, large-file streaming and inbound email webhooks remain pending.",
     }
