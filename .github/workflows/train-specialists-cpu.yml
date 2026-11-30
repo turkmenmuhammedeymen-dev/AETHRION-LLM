@@ -113,6 +113,7 @@ jobs:
             --max-rounds 60 \
             --session-timeout 1500 \
             --deadline-minutes 330 \
+            --fresh-on-stale \
             --report aethrion-specialist-training-summary.json \
             --models "${selected_models[@]}"
       - name: Upload training summary (not a release)
