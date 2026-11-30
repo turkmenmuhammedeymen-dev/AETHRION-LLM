@@ -15,6 +15,7 @@ from aethrion.connect.contracts import (
 
 class FakeAdapter:
     provider_id = "fake-mail"
+    action_scopes = {"list_messages": ("read", "mailbox:inbox")}
 
     def __init__(self):
         self.calls = 0

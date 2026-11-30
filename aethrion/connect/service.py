@@ -49,6 +49,8 @@ ACTION_SCOPES = {
     ("imap_smtp", "delete_message"): ("delete", "mailbox:delete"),
 }
 
+BUILTIN_PROVIDERS = frozenset(provider for provider, _ in ACTION_SCOPES)
+
 
 class ConnectService:
     """Shared tool execution service; callers must pass a trusted authenticated principal."""
@@ -63,6 +65,22 @@ class ConnectService:
         self.store = store
         self.registry = registry
         self.credential_refresher = credential_refresher
+
+    def action_scope(self, provider: str, action: str) -> tuple[str, str] | None:
+        """Fixed allowlist for built-in providers; registered custom adapters must declare action_scopes."""
+        if (provider, action) in ACTION_SCOPES:
+            return ACTION_SCOPES[(provider, action)]
+        if provider in BUILTIN_PROVIDERS:
+            return None
+        try:
+            declared = getattr(self.registry.resolve(provider), "action_scopes", None) or {}
+        except Exception:
+            return None
+        value = declared.get(action)
+        if (isinstance(value, tuple) and len(value) == 2 and value[0] in {op.value for op in Operation}
+                and isinstance(value[1], str) and value[1].strip()):
+            return value
+        return None
 
     def connect_credential(self, principal: ConnectorPrincipal, provider: str, credential: dict[str, Any]) -> None:
         """Persist provider credentials only after a provider OAuth flow validates them."""
@@ -121,9 +139,8 @@ class ConnectService:
         if not isinstance(request, ConnectorRequest):
             raise TypeError("A typed ConnectorRequest is required.")
         request_id = str(uuid.uuid4())
-        known_provider = request.provider in {"gmail", "outlook", "google_calendar", "google_drive", "imap_smtp"}
-        required = ACTION_SCOPES.get((request.provider, request.action))
-        if known_provider and (required is None or required != (request.operation.value, request.resource_scope)):
+        required = self.action_scope(request.provider, request.action)
+        if required is None or required != (request.operation.value, request.resource_scope):
             self.store.record_audit(
                 request_id, principal.user_id, request.provider, request.operation.value,
                 request.action, "denied", {"reason": "invalid_action_scope_pair", "actor_id": principal.actor_id},

@@ -19,3 +19,5 @@ artifacts/tokenizer.json
 *.egg-info/
 data/intake/
 artifacts/models/
+.stale/
+artifacts/
