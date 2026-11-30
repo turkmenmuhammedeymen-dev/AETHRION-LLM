@@ -62,6 +62,7 @@ def main() -> None:
     # Verify runtime health-check code as well as the app and model configs.
     required_files = [
         "README.md",
+        "agents.md",
         "app.py",
         "pyproject.toml",
         "aethrion/space_training.py",
