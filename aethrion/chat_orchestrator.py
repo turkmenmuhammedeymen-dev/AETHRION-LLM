@@ -15,6 +15,30 @@ from aethrion.web_fetch import WebFetchError, fetch
 _URL = re.compile(r"https?://[^\s)>\]]+")
 
 
+_CALENDAR = re.compile(r"\b(takvim\w*|etkinlik(ler)?im\w*|toplantı(lar)?ım\w*|ajandam\w*)\b")
+
+
+def _calendar_answer(connect, note) -> str:
+    """Read the user's calendar through CONNECT; permission and connection errors are reported, never hidden."""
+    from aethrion.connect.contracts import ConnectorError
+    import datetime
+    try:
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        data = connect.call("google_calendar", "list_events", {"limit": 10, "timeMin": now})
+    except ConnectorError as exc:
+        note(f"CONNECT hatası: {type(exc).__name__}")
+        return ("Takvimine erişemedim: " + str(exc) + " CONNECT sekmesinden Google Calendar'ı bağlayıp "
+                "chat için calendar:read iznini verebilirsin.")
+    items = data.get("items") or []
+    if not items:
+        return "Yaklaşan bir takvim etkinliği bulunamadı."
+    lines = []
+    for item in items[:10]:
+        start = (item.get("start") or {}).get("dateTime") or (item.get("start") or {}).get("date") or "?"
+        lines.append(f"- {start}: {str(item.get('summary') or '(başlıksız)')[:200]}")
+    return "Yaklaşan etkinliklerin (Google Calendar, CONNECT üzerinden):\n" + "\n".join(lines)
+
+
 def orchestrate(
     message: str,
     available: Iterable[str],
@@ -23,6 +47,7 @@ def orchestrate(
     fetch_page: Callable[[str], dict] = fetch,
     trace: list[str] | None = None,
     search: LocalSearch | None = None,
+    connect=None,
 ) -> str:
     """Route one message. If ``trace`` is a list, it receives the real steps taken
     (thinking mode): routing decision, pages read, model availability. It records
@@ -32,6 +57,9 @@ def orchestrate(
             trace.append(text)
 
     available = set(available)
+    if connect is not None and _CALENDAR.search(message.lower()):
+        note("Yönlendirme: CONNECT google_calendar.list_events")
+        return _calendar_answer(connect, note)
     plan = decide(message)
     note(f"Yönlendirme: {plan.capability} ({plan.reason})")
     sources: list[dict] = []

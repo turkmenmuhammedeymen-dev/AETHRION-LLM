@@ -349,7 +349,17 @@ _EXPERIMENTAL_CHAT_INFO = None
 _LOCAL_SEARCH = None
 
 
-def chat(message, history):
+def _chat_connect_client(request):
+    """CONNECT client for the logged-in user with the fixed 'chat' actor; None when unavailable."""
+    try:
+        from aethrion.connect import ConnectClient
+        principal = _connect_principal(request)
+        return ConnectClient(build_connect_service(), principal.user_id, "chat")
+    except Exception:
+        return None
+
+
+def chat(message, history, request: gr.Request = None):
     if not SPACE_AUTH_ENABLED:
         return _auth_required_message()
     from aethrion.chat_orchestrator import orchestrate
@@ -369,6 +379,7 @@ def chat(message, history):
         lambda prompt: _chat_core(prompt, history),
         trace=trace if think else None,
         search=_LOCAL_SEARCH,
+        connect=_chat_connect_client(request),
     )
     if think and trace:  # thinking mode: show the real steps taken, not invented reasoning
         answer = "Düşünme adımları:\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(trace, 1)) + "\n\n" + answer
