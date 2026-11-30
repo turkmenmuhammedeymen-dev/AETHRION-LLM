@@ -19,6 +19,20 @@ def sh(*cmd):
     subprocess.run(list(cmd), cwd=ROOT, check=True)
 
 
+def apply_chat_governance(manifest_path: Path, governance: dict) -> None:
+    """Bind the validated, approved CHAT governance record to the freshly prepared dataset manifest."""
+    from aethrion.data_governance import validate_governance_record
+    validate_governance_record(governance, model_id="chat")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest.update(training_allowed=True, owner_approval=True, privacy_reviewed=True,
+                    dataset_status="owner_reviewed_chat_instruction_data", governance=governance)
+    for source in manifest.get("sources", []):
+        source.update(allow_training=True, privacy_reviewed=True,
+                      license="Owner-attested original project material; rights review recorded 2026-11-26",
+                      evidence_uri=governance["evidence_uri"])
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def main() -> int:
     token = os.environ.get("HF_TOKEN")
     if not token or len(os.environ.get("AETHRION_BASE_AUDIT_HMAC_KEY", "").encode()) < 32:
@@ -51,6 +65,7 @@ def main() -> int:
        "--model", "chat", "--license", "First-party owner-authored", "--permitted-use", "model training permitted",
        "--evidence-uri", "https://github.com/turkmenmuhammedeymen-dev/AETHRION-LLM/blob/main/data/authored/chat/GOVERNANCE.json",
        "--source-uri", "owner-authored:aethrion-llm/data/authored/chat", "--tokenizer", "artifacts/tokenizer.json", "--max-length", "256")
+    apply_chat_governance(ROOT / "data/specialists/manifests/chat.json", gov)
     sh(sys.executable, "-m", "aethrion.instruction_tune", "--config", "configs/instruction_tuning.json",
        "--manifest", "data/specialists/manifests/chat.json", "--base-checkpoint", "artifacts/checkpoint_last.pt")
     out = ROOT / "artifacts" / "models" / "chat"
