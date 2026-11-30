@@ -117,3 +117,11 @@ For 3D, the 210 rows have 210 distinct group IDs even though the data generator 
 The 35 repeated 3D descriptions are compatible with multiple different point clouds sharing the same short class/preset caption. Caption repetition is not itself a defect; geometry-to-caption alignment and primitive-family split isolation are the key tests.
 
 These counts are source-record metadata checks, not asset-level semantic verification. All image/audio/3D binary objects still require complete decoding and modality-specific integrity checks.
+
+## Status addendum — 2026-11-26 owner attestation and 2026-11-30 live check
+
+The 2026-11-25 decision above was superseded for the exact dataset/source hashes covered by the project-owner self-attestation recorded in [OWNER_DATA_REVIEW_ATTESTATION_2026-11-26.md](OWNER_DATA_REVIEW_ATTESTATION_2026-11-26.md). The current specialist manifests record that attestation and set their training permission fields accordingly. This is an owner self-attestation, not an independent legal opinion or exhaustive third-party audit; the family-specific technical findings and remediation items above remain relevant.
+
+The latest user-provided Space readiness output (2026-11-30) reported 10 specialist gates READY and CHAT/BASE BLOCKED because data/processed/corpus.txt was absent from the read-only preflight filesystem. The separate owner-only CHAT session later materialized/pulled its training inputs, passed the approval/provenance gate, then stopped before a verified optimizer session because the stored checkpoint data_sha256 did not match the current corpus. The safe remedy is to quarantine the incompatible resume state and start a fresh run only after the same data/provenance gate passes; never disable the hash check.
+
+Regardless of preflight status, all eleven registry entries remain not_trained and NOT_RELEASED. No synthetic architecture preflight or successful short session constitutes a release.
