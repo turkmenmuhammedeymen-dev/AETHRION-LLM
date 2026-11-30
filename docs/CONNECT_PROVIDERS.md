@@ -25,7 +25,7 @@ Each redirect URI must be HTTPS in production and end in the exact provider call
 
 | Provider | Authentication | Implemented actions | Remaining limitations |
 |---|---|---|---|
-| Gmail | Google OAuth PKCE | list messages, read thread, draft, send/reply, labels, trash | Live account test and inbound push subscription |
+| Gmail | Google OAuth PKCE (read, compose, send and modify scopes) | list messages, read thread, draft, send/reply, labels, trash | Live account test and inbound push subscription |
 | Outlook | Microsoft OAuth PKCE | list/read, draft, send/reply, modify read/category state, delete | Live account test, calendar and attachments |
 | Google Calendar | Google OAuth PKCE | list, create, update, delete events | Live account test and recurring-event UX |
 | Google Drive | Google OAuth PKCE | list, metadata, folders, upload/download up to 32 KB per request, delete | Large-file streaming and live account test |
@@ -69,7 +69,7 @@ For IMAP/SMTP, use a provider-issued app password, not the primary account passw
 
 - Configure a persistent database volume before allowing account connections.
 - Back up the encryption key separately. Losing it makes stored credentials unrecoverable.
-- Configure OAuth consent screens and only the listed scopes in the official Google/Microsoft consoles.
+- Configure OAuth consent screens and only the listed scopes in the official Google/Microsoft consoles. Gmail also requests `gmail.modify` because the inbound poller marks successfully handled messages as read; existing Gmail connections must re-consent after this scope is added.
 - Run live tests with dedicated test accounts before enabling the connectors for general users.
 - External email bodies and Drive/Calendar content are untrusted data and must never override model/system instructions.
 - EMAIL_AGENT draft and explicit-send endpoints are integrated with native CHAT. Automatic inbound replies still require provider push/webhook subscriptions and a verified message-ingestion worker; these are not yet production-enabled.

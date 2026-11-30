@@ -128,6 +128,12 @@ class ConnectOAuthTests(unittest.TestCase):
         with self.assertRaises(OAuthConfigurationError):
             manager.start(self.principal, "imap_smtp")
 
+    def test_gmail_oauth_requests_modify_scope_for_poller_mark_read(self):
+        self.assertIn(
+            "https://www.googleapis.com/auth/gmail.modify",
+            PROVIDERS["gmail"].scopes,
+        )
+
     def test_scope_reduction_is_rejected(self):
         payload = self.token_payload()
         payload["scope"] = "https://www.googleapis.com/auth/gmail.readonly"
