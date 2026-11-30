@@ -191,7 +191,7 @@ def _asr_metrics(model, arrays, idx, device, tokenizer_path=None) -> dict[str, A
     return {"task_metrics": metrics}
 
 
-def _point_cloud_metrics(model, arrays, idx, device, inference_steps: int = 20) -> dict[str, Any]:
+def _point_cloud_metrics(model, arrays, idx, device, inference_steps: int = 50) -> dict[str, Any]:
     """Text-conditioned generation vs held-out shapes: symmetric Chamfer distance and validity."""
     from aethrion.model_3d import normalize_point_cloud
     model.eval()
