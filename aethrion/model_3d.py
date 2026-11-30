@@ -98,6 +98,8 @@ class AETHRION3D(nn.Module):
                 else:
                     previous = torch.ones((), device=token_ids.device, dtype=alpha.dtype)
                 predicted_clean = (points - (1 - alpha).sqrt() * predicted_noise) / alpha.sqrt().clamp_min(1e-6)
+                predicted_clean = predicted_clean.clamp(-1, 1)  # training shapes lie in [-0.95, 0.95]
+                predicted_noise = (points - alpha.sqrt() * predicted_clean) / (1 - alpha).sqrt().clamp_min(1e-6)
                 points = previous.sqrt() * predicted_clean + (1 - previous).sqrt() * predicted_noise
             return normalize_point_cloud(points)
         finally:
