@@ -131,3 +131,34 @@ def test_read_progress_falls_back_to_base_progress_json(tmp_path):
     (tmp_path / "progress.json").write_text('{"status": "interrupted", "step": 249}', encoding="utf-8")
     p = ss.read_progress(tmp_path)
     assert p["status"] == "training_interrupted_not_released" and p["step"] == 250 and not p["complete"]
+
+
+class ChatCompletedTests(unittest.TestCase):
+    def _setup(self, d, step=9, corpus=b"hello corpus", report_hash=None):
+        import hashlib
+        root = Path(d)
+        (root / "data").mkdir(parents=True)
+        (root / "data" / "c.txt").write_bytes(corpus)
+        out = root / "artifacts"; out.mkdir()
+        (out / "checkpoint_last.pt").write_bytes(b"x")
+        (out / "training_report.json").write_text(json.dumps({
+            "status": "training_complete_not_released", "step": step,
+            "dataset_sha256": report_hash or hashlib.sha256(b"hello corpus").hexdigest()}), encoding="utf-8")
+        return root, out, {"max_steps": 10, "data_path": "data/c.txt"}
+
+    def test_complete_chat_is_skipped_only_when_corpus_and_steps_match(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, out, cfg = self._setup(d)
+            self.assertTrue(ss._chat_completed_for_current_data(out, cfg, root))
+    def test_changed_corpus_or_steps_is_not_complete(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, out, cfg = self._setup(d, report_hash="0" * 64)
+            self.assertFalse(ss._chat_completed_for_current_data(out, cfg, root))
+        with tempfile.TemporaryDirectory() as d:
+            root, out, cfg = self._setup(d, step=4)
+            self.assertFalse(ss._chat_completed_for_current_data(out, cfg, root))
+    def test_data_path_outside_root_is_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, out, cfg = self._setup(d)
+            cfg["data_path"] = "../../etc/hostname"
+            self.assertFalse(ss._chat_completed_for_current_data(out, cfg, root))
