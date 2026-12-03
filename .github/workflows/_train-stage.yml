@@ -1,0 +1,44 @@
+name: _train-stage (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      models:
+        required: true
+        type: string
+      stage:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      MODELS: ${{ inputs.models }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install AETHRION training dependencies (CPU-only torch)
+        run: bash scripts/install_cpu_training_deps.sh full
+      - name: Resumable CPU training (about 5.5 h per stage)
+        shell: bash
+        run: |
+          test -n "$HF_TOKEN"
+          for m in $MODELS; do case "$m" in code|research|safety|vision|image|asr|tts|vocoder|3d|document|chat) ;; *) echo "bad model $m"; exit 2;; esac; done
+          read -r -a selected <<< "$MODELS"
+          python -u ci/train_on_runner.py --steps 250 --max-rounds 200 --session-timeout 1500 \
+            --deadline-minutes 335 --fresh-on-stale \
+            --report "training-summary-stage-${{ inputs.stage }}.json" --models "${selected[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: training-summary-stage-${{ inputs.stage }}
+          path: training-summary-stage-${{ inputs.stage }}.json
+          if-no-files-found: ignore

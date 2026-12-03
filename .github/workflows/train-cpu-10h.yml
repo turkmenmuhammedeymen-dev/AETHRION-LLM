@@ -1,0 +1,97 @@
+name: AETHRION CPU Training (10h+ resumable chain)
+
+# GitHub-hosted jobs are capped at 6 h, so a continuous 10 h+ run is two chained, resumable
+# jobs. Every stage pulls the verified checkpoint from the private artifact repo, trains, and
+# pushes it back; stage 2 simply continues where stage 1 stopped.
+# Only families that pass the fail-closed data/owner-approval gates are trained. Blocked
+# families are reported and skipped; no gate is bypassed and NOTHING is released.
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Space-separated families, or 'ready' (default) for every gate-approved family"
+        required: false
+        default: ready
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aethrion-specialist-training-artifacts
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      models: ${{ steps.pick.outputs.models }}
+      blocked: ${{ steps.pick.outputs.blocked }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: bash scripts/install_cpu_training_deps.sh full
+      - name: Select gate-approved model families
+        id: pick
+        env:
+          REQUESTED: ${{ inputs.models || 'ready' }}
+        run: |
+          python ci/run_model_family_audit.py --output family-audit.json || true
+          python - <<'PY'
+          import json, os, re
+          req = os.environ["REQUESTED"].split()
+          allowed = {"code","research","safety","vision","image","asr","tts","vocoder","3d","document","chat"}
+          data = json.load(open("family-audit.json", encoding="utf-8"))
+          ready = [m["model_id"] for m in data.get("models", []) if m.get("training_ready") is True and m["model_id"] in allowed]
+          blocked = [f'{m["model_id"]}: {str(m.get("training_block_reason"))[:90]}' for m in data.get("models", []) if m.get("training_ready") is not True]
+          chosen = ready if req == ["ready"] else [m for m in req if m in ready and re.fullmatch(r"[a-z0-9]+", m)]
+          print("READY:", ready); print("BLOCKED:", *blocked, sep="\n  ")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write("models=" + " ".join(chosen) + "\n")
+              fh.write("blocked=" + str(len(blocked)) + "\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: family-audit-before
+          path: family-audit.json
+
+  stage1:
+    needs: plan
+    if: needs.plan.outputs.models != ''
+    uses: ./.github/workflows/_train-stage.yml
+    with:
+      models: ${{ needs.plan.outputs.models }}
+      stage: "1"
+    secrets: inherit
+
+  stage2:
+    needs: [plan, stage1]
+    if: always() && needs.plan.outputs.models != ''
+    uses: ./.github/workflows/_train-stage.yml
+    with:
+      models: ${{ needs.plan.outputs.models }}
+      stage: "2"
+    secrets: inherit
+
+  report:
+    needs: [plan, stage1, stage2]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: bash scripts/install_cpu_training_deps.sh full
+      - name: Final read-only family audit (no release)
+        run: python ci/run_model_family_audit.py --output family-audit-after.json || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: family-audit-after
+          path: family-audit-after.json
