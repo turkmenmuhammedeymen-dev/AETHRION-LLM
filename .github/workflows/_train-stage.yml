@@ -20,6 +20,7 @@ jobs:
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       MODELS: ${{ inputs.models }}
+      AETHRION_BASE_AUDIT_HMAC_KEY: ${{ secrets.AETHRION_BASE_AUDIT_HMAC_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

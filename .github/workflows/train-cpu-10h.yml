@@ -49,7 +49,8 @@ jobs:
           data = json.load(open("family-audit.json", encoding="utf-8"))
           ready = [m["model_id"] for m in data.get("models", []) if m.get("training_ready") is True and m["model_id"] in allowed]
           blocked = [f'{m["model_id"]}: {str(m.get("training_block_reason"))[:90]}' for m in data.get("models", []) if m.get("training_ready") is not True]
-          chosen = ready if req == ["ready"] else [m for m in req if m in ready and re.fullmatch(r"[a-z0-9]+", m)]
+          # chat prepares its own tokenizer/corpus inside the gated trainer, so it may be requested explicitly
+          chosen = ready if req == ["ready"] else [m for m in req if re.fullmatch(r"[a-z0-9]+", m) and (m in ready or m == "chat")]
           print("READY:", ready); print("BLOCKED:", *blocked, sep="\n  ")
           with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
               fh.write("models=" + " ".join(chosen) + "\n")
