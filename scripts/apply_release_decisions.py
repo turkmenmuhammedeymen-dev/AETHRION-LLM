@@ -21,7 +21,8 @@ from pathlib import Path
 SOURCES = {
     "safety": {"calibration_ece": ("task_metrics", "calibration_ece"), "false_negative_rate": ("task_metrics", "false_negative_rate")},
     "research": {"recall_at_5": ("task_metrics", "recall_at_5")},
-    "vision": {"recall_at_1": ("task_metrics", "accuracy")},
+    "vision": {"recall_at_1": ("task_metrics", "accuracy"),
+               "image_text_alignment": ("task_metrics", "alignment_margin")},
     "asr": {"wer": ("task_metrics", "wer"), "cer": ("task_metrics", "cer")},
     "3d": {"chamfer_distance": ("task_metrics", "chamfer_distance"),
            "point_cloud_validity": ("task_metrics", "point_cloud_validity")},
