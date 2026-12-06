@@ -53,10 +53,13 @@ def _research_metrics(model, arrays, idx, device) -> dict[str, Any]:
     ranks = np.asarray(ranks, dtype=np.float64)
     n = len(idx)
     same = groups[:, None] == groups[None, :]
+    # precision@5: fraction of the 5 top-ranked passages that belong to the query's own source group
+    top5 = [float(np.mean(same[i][np.argsort(-scores[i])[:5]])) for i in range(n)]
     margins = [float(scores[i][same[i]].mean() - scores[i][~same[i]].mean()) for i in range(n) if (~same[i]).any()]
     return {"task_metrics": {"accuracy": float((ranks == 1).mean()), "majority_baseline_accuracy": float(1.0 / n),
                              "alignment_margin": float(np.mean(margins)) if margins else 0.0,
                              "mrr": float((1.0 / ranks).mean()), "recall_at_5": float((ranks <= 5).mean()),
+                             "precision_at_5": float(np.mean(top5)),
                              "support": int(n)}}
 
 
