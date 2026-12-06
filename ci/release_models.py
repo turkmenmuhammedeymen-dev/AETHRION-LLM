@@ -26,6 +26,7 @@ SPACE_ID = "vizyon2027/AETHRION-LLM"
 MEASURED = {
     "safety": {"false_negative_rate": "false_negative_rate", "calibration_ece": "calibration_ece"},
     "asr": {"wer": "wer", "cer": "cer"},
+    "research": {"recall_at_5": "recall_at_5", "citation_precision": "precision_at_5"},
     "3d": {"chamfer_distance": "chamfer_distance", "point_cloud_validity": "point_cloud_validity"},
     "vision": {"recall_at_1": "accuracy", "image_text_alignment": "alignment_margin"},
 }

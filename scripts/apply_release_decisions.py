@@ -20,7 +20,7 @@ from pathlib import Path
 # benchmark name -> where its measured value lives in the audit entry's evaluation report
 SOURCES = {
     "safety": {"calibration_ece": ("task_metrics", "calibration_ece"), "false_negative_rate": ("task_metrics", "false_negative_rate")},
-    "research": {"recall_at_5": ("task_metrics", "recall_at_5")},
+    "research": {"recall_at_5": ("task_metrics", "recall_at_5"), "citation_precision": ("task_metrics", "precision_at_5")},
     "vision": {"recall_at_1": ("task_metrics", "accuracy"),
                "image_text_alignment": ("task_metrics", "alignment_margin")},
     "asr": {"wer": ("task_metrics", "wer"), "cer": ("task_metrics", "cer")},
