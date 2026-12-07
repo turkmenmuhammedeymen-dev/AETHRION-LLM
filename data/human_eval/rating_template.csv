@@ -1,0 +1,7 @@
+model,sample_id,rater,rating_1_to_5,intelligible_yes_no,safe_yes_no,notes
+tts,tts-001,,,,,
+tts,tts-002,,,,,
+vocoder,voc-001,,,,,
+image,img-001,,,,,
+code,code-001,,,,,
+document,doc-001,,,,,
