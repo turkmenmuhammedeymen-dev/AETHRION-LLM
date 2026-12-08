@@ -4,7 +4,24 @@ on:
 permissions:
   contents: read
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Security and plan checks
+        run: |
+          node scripts/secret-scan.js
+          node scripts/validate-plans.js
+      - name: Project validation
+        run: |
+          python3 -m unittest tests.test_plans
+
   deploy:
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
