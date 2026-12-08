@@ -42,6 +42,7 @@ jobs:
           mkdir -p "$staging/aethrion" "$staging/models"
           cp -a aethrion/. "$staging/aethrion/"
           cp models/manifest.json "$staging/models/manifest.json"
+          cp plans/plans.json "$staging/plans.json"
           echo "Staged canonical first-party AETHRION runtime."
           # Keep syntax-check bytecode outside the folder uploaded to the Space.
           PYTHONPYCACHEPREFIX="$RUNNER_TEMP/aethrion-pycache" \

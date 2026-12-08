@@ -30,5 +30,24 @@ class PlanCatalogTests(unittest.TestCase):
             self.assertTrue(lower <= upper)
 
 
+
+class PackagesViewTests(unittest.TestCase):
+    def test_render_logged_out_and_in(self):
+        from aethrion.packages import render_packages, choose_plan, load_plans, LOGIN_URL
+        plans = load_plans()
+        self.assertIsNotNone(plans)
+        out = render_packages(plans, set(), None)
+        self.assertIn("giriş yapmalısın", out)
+        self.assertIn("henüz yok", out)  # hiçbir model released değil
+        self.assertIn("Hesabın: **ali**", render_packages(plans, set(), "ali"))
+        self.assertIn(LOGIN_URL, choose_plan("pro", None))
+        self.assertIn("henüz etkin değil", choose_plan("pro", "ali"))
+
+    def test_released_model_is_listed_active(self):
+        from aethrion.packages import render_packages, load_plans
+        out = render_packages(load_plans(), {"chat"}, "ali")
+        self.assertIn("Şu an açık modeller: chat", out)
+
+
 if __name__ == "__main__":
     unittest.main()

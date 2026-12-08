@@ -5,7 +5,8 @@
     "FAIL-CLOSED: bir model bir pakette ancak (a) paketin models listesinde VE (b) models/manifest.json içinde status='released' ise kullanılabilir. Bugün hiçbir model released değildir; paketler hazırdır ama hiçbir yetki açmaz.",
     "Mail Agent için CHAT ve SAFETY (SAFE) release edilmiş olmalıdır; free pakette posta kutusu 0'dır.",
     "Bu depoda ödeme kodu yoktur; ücretli paketler merkezi AETHRION ödeme katmanından gelecektir (price: null, fiyatlar sağlayıcıda).",
-    "-1 = sınırsız. Sınırlar sunucu tarafında uygulanmalıdır."
+    "-1 = sınırsız. Sınırlar sunucu tarafında uygulanmalıdır.",
+    "price_label ve highlights yalnızca GÖSTERİMDİR; gerçek fiyat ödeme sağlayıcısındadır. Fiyat belli olunca price_label güncellenir."
   ],
   "plans": [
     {
@@ -24,7 +25,14 @@
         "chat",
         "safety",
         "document"
-      ]
+      ],
+      "price_label": "Ücretsiz",
+      "highlights": [
+        "AI Chat (günde 30 mesaj)",
+        "Güvenlik (SAFE) ve belge işleme",
+        "Yalnızca yayınlanmış modeller"
+      ],
+      "popular": false
     },
     {
       "id": "pro",
@@ -48,7 +56,14 @@
         "asr",
         "tts",
         "vocoder"
-      ]
+      ],
+      "price_label": "Fiyat yakında",
+      "highlights": [
+        "Günde 300 mesaj, 1 posta kutusu (Mail Agent)",
+        "Kod, araştırma, görsel analiz, ses",
+        "CONNECT entegrasyonları"
+      ],
+      "popular": true
     },
     {
       "id": "team",
@@ -74,7 +89,14 @@
         "vocoder",
         "3d",
         "document"
-      ]
+      ],
+      "price_label": "Fiyat yakında",
+      "highlights": [
+        "Tüm yerel modeller (yayınlandıkça)",
+        "10 posta kutusu, 20 entegrasyon",
+        "Sınırsız belge sayfası"
+      ],
+      "popular": false
     }
   ]
 }
