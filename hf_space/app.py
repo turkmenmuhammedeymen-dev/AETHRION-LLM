@@ -1,15 +1,20 @@
-import os, base64, tempfile
+import os, base64, tempfile, json, uuid
 import spaces
 from pathlib import Path
 import gradio as gr
+import uvicorn
 from fastapi import HTTPException
-from aethrion.api import build_router, get_native_model_statuses, _require_safety_allow_http, _require_safety_allow_chunks_http
+from aethrion.api import app as api_app, build_router, get_native_model_statuses, _require_safety_allow_http, _require_safety_allow_chunks_http
+from aethrion.packages import load_plans, released_models, render_packages, choose_plan
+from aethrion.connect import ConnectorPrincipal, Operation, OAuthManager, ConnectStore, build_connect_service, IMAPSMTPAdapter
+from aethrion.email_agent import EmailAgent, AETHRIONModelUnavailable
 from aethrion.document_tools import create_document, extract_document_text, replace_document_text
 from aethrion.routing import Capability, CapabilityRequest, CapabilityUnavailable
 from aethrion.workspace_agent import MAX_ARCHIVE_BYTES, ProjectWorkspaceAgent, WorkspaceError, read_project_zip
 from aethrion.zerogpu_preflight import run_zero_gpu_preflight
 from aethrion.space_auth import space_auth_required
-from huggingface_hub import HfApi
+from aethrion.space_training import render_training_readiness
+from hf_oauth_publisher import OAuthPublishError, get_oauth_status, publish_space_file
 
 def _resolve_space_auth(environ=None):
     env = os.environ if environ is None else environ
@@ -26,6 +31,143 @@ SPACE_AUTH_ENABLED = SPACE_AUTH is not None
 REMOTE_PROVIDERS_ENABLED = False
 router, providers = build_router(allow_remote_providers=False, allow_local_model=SPACE_AUTH_ENABLED)
 audio = None
+
+
+
+def _connect_principal(request, actor_id="chat"):
+    username = getattr(request, "username", None) if request is not None else None
+    if not SPACE_AUTH_ENABLED or not isinstance(username, str) or not username.strip():
+        raise RuntimeError("CONNECT requires an authenticated Space user.")
+    return ConnectorPrincipal(username.strip(), actor_id=actor_id)
+
+
+def connect_status_ui(request: gr.Request):
+    try:
+        principal = _connect_principal(request)
+        service = build_connect_service()
+        store = service.store
+        connections = [
+            (provider, store.get_credential(principal.user_id, provider, "oauth") is not None)
+            for provider in service.registry.available()
+        ]
+        grants = store.list_grants(principal.user_id)
+        lines = ["### CONNECT status", f"- User scope: {principal.user_id}",
+                 "- Installed adapters: " + ", ".join(provider for provider, _ in connections)]
+        lines.extend(
+            f"- {provider}: {'credential stored' if connected else 'not connected'}"
+            for provider, connected in connections
+        )
+        lines.append(f"- Actor-scoped permissions: {len(grants)}")
+        for item in grants:
+            lines.append(f"  - {item['actor_id']} · {item['provider']} · {item['operation']} · {item['resource_scope']}")
+        return "\n".join(lines)
+    except Exception as exc:
+        return f"CONNECT is not configured: {type(exc).__name__}"
+
+
+def connect_oauth_ui(provider, request: gr.Request):
+    try:
+        principal = _connect_principal(request)
+        result = OAuthManager(ConnectStore.from_environment()).start(principal, provider)
+        return f"[Connect {provider} account]({result['authorization_url']})"
+    except Exception as exc:
+        return f"OAuth setup failed: {type(exc).__name__}"
+
+
+def connect_disconnect_ui(provider, request: gr.Request):
+    try:
+        principal = _connect_principal(request)
+        result = OAuthManager(ConnectStore.from_environment()).disconnect(principal, provider)
+        return f"Disconnected {provider}; local grants revoked: {result.get('grants_revoked', 0)}"
+    except Exception as exc:
+        return f"Disconnect failed: {type(exc).__name__}"
+
+
+def connect_permission_ui(provider, actor_id, operation, scope, request: gr.Request):
+    try:
+        principal = _connect_principal(request, actor_id=actor_id)
+        build_connect_service().grant(principal, provider, operation, scope)
+        return f"Granted {actor_id}: {provider} / {operation} / {scope}"
+    except Exception as exc:
+        return f"Permission update failed: {type(exc).__name__}"
+
+
+def connect_revoke_ui(provider, actor_id, operation, scope, request: gr.Request):
+    try:
+        principal = _connect_principal(request, actor_id=actor_id)
+        revoked = build_connect_service().revoke(principal, provider, operation, scope)
+        return "Permission revoked." if revoked else "No matching permission was found."
+    except Exception as exc:
+        return f"Permission revoke failed: {type(exc).__name__}"
+
+
+def connect_imap_ui(username, password, imap_host, smtp_host, smtp_port, request: gr.Request):
+    principal = _connect_principal(request)
+    credential = {"username": username, "password": password, "imap_host": imap_host,
+                  "imap_port": 993, "smtp_host": smtp_host, "smtp_port": int(smtp_port)}
+    store = ConnectStore.from_environment()
+    adapter = IMAPSMTPAdapter()
+    try:
+        adapter._config(credential)
+        store.put_credential(principal.user_id, "imap_smtp", "oauth", credential)
+        adapter.execute(operation=Operation.READ, action="verify_connection", payload={},
+                        credential=credential, user_id=principal.user_id)
+        return "IMAP/SMTP verified. Credentials are encrypted in CONNECT.", ""
+    except Exception as exc:
+        store.delete_credential(principal.user_id, "imap_smtp")
+        return f"IMAP/SMTP connection failed: {type(exc).__name__}", ""
+
+
+def connect_activity_ui(request: gr.Request):
+    try:
+        principal = _connect_principal(request)
+        events = ConnectStore.from_environment().audit_events(principal.user_id, limit=100)
+        return "### Recent CONNECT activity\n\n" + json.dumps(events, ensure_ascii=False, indent=2)[:12000]
+    except Exception as exc:
+        return f"Activity unavailable: {type(exc).__name__}"
+
+
+def _build_space_email_agent(request, provider):
+    principal = _connect_principal(request, actor_id="email_agent")
+    own_addresses = [v.strip() for v in os.environ.get("AETHRION_EMAIL_AGENT_OWN_ADDRESSES", "").split(",") if v.strip()]
+    runtime = providers.get("runtime")
+    if runtime is None or "chat" not in router.available():
+        raise AETHRIONModelUnavailable("CHAT and SAFE are not both ready.")
+    if not own_addresses:
+        raise RuntimeError("AETHRION_EMAIL_AGENT_OWN_ADDRESSES is not configured.")
+
+    def generate(prompt):
+        result = runtime.generate_text("chat", prompt, max_new_tokens=512, temperature=0.35, top_k=40, top_p=0.9)
+        text = result.get("text") if isinstance(result, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            raise AETHRIONModelUnavailable("Native CHAT returned no email draft.")
+        return text
+
+    return EmailAgent(connect=build_connect_service(), principal=principal,
+                      generate_with_aethrion=generate, own_addresses=own_addresses, provider=provider)
+
+
+def email_agent_draft_ui(provider, recipient, subject, user_request, request: gr.Request):
+    try:
+        result = _build_space_email_agent(request, provider).draft_outgoing(
+            request_id=uuid.uuid4().hex, recipient=recipient, subject=subject, user_request=user_request)
+        if result.status != "draft_created":
+            return result.reason or result.status, "", ""
+        return "Draft ready. Nothing has been sent.", result.message_id, result.response
+    except Exception as exc:
+        return f"EMAIL_AGENT unavailable: {type(exc).__name__}", "", ""
+
+
+def email_agent_send_ui(provider, request_id, recipient, subject, body, confirm, request: gr.Request):
+    if confirm is not True:
+        return "Check the confirmation box before sending."
+    try:
+        result = _build_space_email_agent(request, provider).send_outgoing_draft(
+            request_id=request_id, recipient=recipient, subject=subject, body=body, explicit_user_send=True)
+        status = "Email sent." if result.status == "sent" else (result.reason or result.status)
+        return status, gr.update(value=False)
+    except Exception as exc:
+        return f"EMAIL_AGENT send failed: {type(exc).__name__}", gr.update(value=False)
 
 
 def _remote_disabled_message():
@@ -107,12 +249,78 @@ def gpu_model_preflight():
         lines.append(
             f"| {row['model']} | {row['status']} | {row.get('parameters', 0):,} | {row.get('synthetic_loss', '—')} |"
         )
+    for row in report["results"]:
+        if row.get("error"):
+            lines.append(f"\n**{row['model']} error:** `{row['error']}`")
     lines.extend([
         "",
         "**Safety:** synthetic tensors only; no dataset read, no optimizer step, no checkpoint written, no production training started.",
         f"**Overall:** {report['status']} — all models remain NOT_RELEASED.",
     ])
     return "\n".join(lines)
+
+
+def training_readiness():
+    """Expose non-sensitive, read-only data-gate status without model access."""
+    try:
+        return render_training_readiness(Path(__file__).resolve())
+    except Exception as exc:
+        return "### Training readiness unavailable\n- " + type(exc).__name__ + ": " + str(exc)[:240]
+
+TRAIN_SESSION_MODELS = ["chat", "code", "research", "safety", "vision", "image", "asr", "tts", "vocoder", "3d", "document"]
+
+
+def training_setup_status():
+    """Booleans only: never reveal secret values."""
+    token = bool(os.environ.get("HF_TOKEN"))
+    repo = bool(os.environ.get("AETHRION_ARTIFACT_REPO", "").strip())
+    lines = ["### Training session setup",
+             f"- Space authentication: {'OK' if SPACE_AUTH_ENABLED else 'MISSING'}",
+             f"- HF_TOKEN secret: {'OK' if token else 'MISSING'}",
+             f"- AETHRION_ARTIFACT_REPO variable: {'OK' if repo else 'MISSING'}"]
+    if not (SPACE_AUTH_ENABLED and token and repo):
+        lines.append("Sessions stay disabled until all three are configured (see docs/SETUP_PRIVATE_ARTIFACT_REPO.md).")
+    return "\n".join(lines)
+
+
+@spaces.GPU(duration=110)
+def _gpu_training_session(model, steps):
+    from aethrion.space_session import run_session, graceful_runner
+    return run_session(
+        model, int(steps), root=Path(__file__).resolve().parent, timeout=85,
+        runner=graceful_runner, prepare_chat=True, fresh_on_stale=True,
+    )
+
+
+def training_session(model, steps):
+    """One bounded, resumable, gate-checked session. Never releases a model."""
+    if not SPACE_AUTH_ENABLED:
+        return _auth_required_message()
+    if model not in TRAIN_SESSION_MODELS:
+        return "Only models with a validated data gate can run: " + ", ".join(TRAIN_SESSION_MODELS)
+    if not os.environ.get("HF_TOKEN") or not os.environ.get("AETHRION_ARTIFACT_REPO", "").strip():
+        return training_setup_status()
+    try:
+        result = _gpu_training_session(model, steps)
+    except Exception as exc:
+        return "### Training session failed\n- " + type(exc).__name__ + ": " + str(exc)[:300]
+    progress = result.get("progress", {})
+    trainer_ok = bool(result.get("trainer_ok"))
+    complete = bool(progress.get("complete"))
+    if not trainer_ok:
+        heading = "### Training session failed"
+    elif complete:
+        heading = "### Training session completed (not released)"
+    else:
+        heading = "### Training session paused / incomplete (not released)"
+    return (
+        heading + "\n"
+        + f"- Model: {result.get('model', model)} | steps requested: {result.get('steps', steps)}\n"
+        + f"- Trainer ok: {trainer_ok} | exit code: {result.get('trainer_exit_code', 'unknown')} | pulled: {len(result.get('pulled', []))} files | pushed: {len(result.get('pushed', []))} files\n"
+        + f"- Progress: {progress.get('status', 'unknown')} step {progress.get('step')} | complete: {complete}\n"
+        + "- Released: NO — evaluation and human approval are still required.\n"
+        + f"```\n{result.get('trainer_tail', result.get('note', 'No diagnostic available.'))}\n```"
+    )
 
 
 def status():
@@ -126,11 +334,7 @@ def status():
     rows.append("- **External model/API providers**: DISABLED — native-only policy")
     return "### Native model release status\n" + "\n".join(rows)
 
-def chat(message, history):
-    if not SPACE_AUTH_ENABLED:
-        return _auth_required_message()
-    if Capability.CHAT.value not in router.available():
-        return "AETHRION's own trained checkpoint/tokenizer is not loaded. No third-party model is silently substituted."
+def _chat_core(message, history):
     context = []
     for item in (history or [])[-8:]:
         if isinstance(item, dict) and isinstance(item.get("content"), str):
@@ -140,7 +344,92 @@ def chat(message, history):
         return _gpu_local_chat(prompt)
     except CapabilityUnavailable:
         return "AETHRION's own trained checkpoint/tokenizer is not available. No third-party model is silently substituted."
+# Private preview is separate from the production router and release registry.
+_EXPERIMENTAL_CHAT_MODEL = None
+_EXPERIMENTAL_CHAT_TOKENIZER = None
+_EXPERIMENTAL_CHAT_INFO = None
+
+
+_LOCAL_SEARCH = None
+
+
+def _chat_connect_client(request):
+    """CONNECT client for the logged-in user with the fixed 'chat' actor; None when unavailable."""
+    try:
+        from aethrion.connect import ConnectClient
+        principal = _connect_principal(request)
+        return ConnectClient(build_connect_service(), principal.user_id, "chat")
+    except Exception:
+        return None
+
+
+def chat(message, history, request: gr.Request = None):
+    if not SPACE_AUTH_ENABLED:
+        return _auth_required_message()
+    from aethrion.chat_orchestrator import orchestrate
+    from aethrion.local_search import LocalSearch
+    global _LOCAL_SEARCH
+    if _LOCAL_SEARCH is None:
+        _LOCAL_SEARCH = LocalSearch()
+    think = False
+    for prefix in ("/düşün ", "/think "):
+        if message.startswith(prefix):
+            think, message = True, message[len(prefix):]
+            break
+    trace: list[str] = []
+    answer = orchestrate(
+        message, router.available(),
+        lambda capability, prompt: dispatch(capability, prompt),
+        lambda prompt: _chat_core(prompt, history),
+        trace=trace if think else None,
+        search=_LOCAL_SEARCH,
+        connect=_chat_connect_client(request),
+    )
+    if think and trace:  # thinking mode: show the real steps taken, not invented reasoning
+        answer = "Düşünme adımları:\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(trace, 1)) + "\n\n" + answer
+    return answer
+
+
 @spaces.GPU(duration=60)
+def _gpu_experimental_chat(prompt):
+    global _EXPERIMENTAL_CHAT_MODEL, _EXPERIMENTAL_CHAT_TOKENIZER, _EXPERIMENTAL_CHAT_INFO
+    from aethrion.experimental_chat import load_experimental_chat, generate_experimental_chat
+    if _EXPERIMENTAL_CHAT_MODEL is None:
+        root = Path(__file__).resolve().parent
+        _EXPERIMENTAL_CHAT_MODEL, _EXPERIMENTAL_CHAT_TOKENIZER, _EXPERIMENTAL_CHAT_INFO = load_experimental_chat(root)
+    answer = generate_experimental_chat(
+        _EXPERIMENTAL_CHAT_MODEL, _EXPERIMENTAL_CHAT_TOKENIZER, prompt,
+        max_new_tokens=64,
+    )
+    return answer, _EXPERIMENTAL_CHAT_INFO
+
+
+def experimental_chat(message, history):
+    if not SPACE_AUTH_ENABLED:
+        return _auth_required_message()
+    if not isinstance(message, str) or not message.strip():
+        return "Enter a prompt for the experimental Chat candidate."
+    if len(message) > 2000:
+        return "Experimental preview prompts are limited to 2,000 characters."
+    context = []
+    for item in (history or [])[-4:]:
+        if isinstance(item, dict) and isinstance(item.get("content"), str):
+            context.append(str(item.get("role", "user")) + ": " + item["content"][:500])
+    prompt = "\\n".join(context + ["user: " + message, "assistant:"])
+    try:
+        answer, info = _gpu_experimental_chat(prompt)
+        return (
+            "**EXPERIMENTAL CANDIDATE — NOT RELEASED**\\n\\n"
+            + answer
+            + "\\n\\n---\\n"
+            + f"Checkpoint step: {info.get('step')} · Device: {info.get('device')}\\n"
+            + "This private preview bypasses release registration only; it does not change "
+              "models/manifest.json, approval flags, or production routing."
+        )
+    except Exception as exc:
+        return "Experimental Chat load/inference failed: " + type(exc).__name__ + ": " + str(exc)[:240]
+
+
 def code(prompt):
     if space_auth_required(SPACE_AUTH_ENABLED):
         return _auth_required_message()
@@ -398,6 +687,23 @@ def edit_project(path,task):
         return "Project editing failed: " + type(exc).__name__, None
 
 
+def hf_oauth_status(profile: gr.OAuthProfile | None, oauth_token: gr.OAuthToken | None):
+    return get_oauth_status(profile, oauth_token)
+
+
+def propose_hf_space_file(
+    content,
+    target,
+    message,
+    profile: gr.OAuthProfile | None,
+    oauth_token: gr.OAuthToken | None,
+):
+    try:
+        return publish_space_file(content, target, message, profile, oauth_token)
+    except OAuthPublishError as exc:
+        return f"Publishing denied: {exc}"
+
+
 
 with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.themes.Soft()) as demo:
     gr.Markdown("# AETHRION-LLM\n### Intelligence Without Limits")
@@ -407,7 +713,7 @@ with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.them
     oauth_status = gr.Markdown("OAuth session has not been checked.")
     demo.load(hf_oauth_status, inputs=None, outputs=oauth_status)
     gr.Markdown("Upload a reviewed file to open a pull request. Direct writes to the default branch are disabled.")
-    hf_file = gr.File(label="Reviewed file", type="filepath")
+    hf_file = gr.File(label="Reviewed file", type="binary")
     hf_target = gr.Dropdown(
         choices=["app.py", "README.md", "requirements.txt"],
         value="app.py",
@@ -436,9 +742,53 @@ with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.them
     gr.Button("Check ZeroGPU hardware").click(gpu_diagnostics,outputs=gpu_report)
     preflight_report=gr.Markdown("Native architecture preflight has not been run in this session.")
     gr.Button("Run 11-model ZeroGPU preflight").click(gpu_model_preflight,outputs=preflight_report)
+    with gr.Accordion("11-model training readiness", open=False):
+        gr.Markdown(
+            "This check validates the real local corpus and specialist manifests. "
+            "It is read-only: it does not start an optimizer, create checkpoints, "
+            "or change any training approval."
+        )
+        readiness_report = gr.Markdown("Training data gates have not been checked in this session.")
+        gr.Button("Check all 11 model data gates (read-only)").click(
+            training_readiness, inputs=[], outputs=readiness_report
+        )
+    with gr.Accordion("Training session (owner only)", open=False):
+        gr.Markdown(
+            "Runs one short, resumable, data-gate-checked session for a single model and mirrors "
+            "its checkpoint to your private artifact repo. It cannot release a model."
+        )
+        setup_report = gr.Markdown("Setup has not been checked in this session.")
+        gr.Button("Check training setup (booleans only)").click(training_setup_status, inputs=[], outputs=setup_report)
+        train_model = gr.Dropdown(TRAIN_SESSION_MODELS, value="code", label="Model")
+        train_steps = gr.Slider(1, 500, value=200, step=1, label="Optimizer steps this session")
+        train_report = gr.Markdown()
+        gr.Button("Run one training session").click(training_session, inputs=[train_model, train_steps], outputs=train_report)
     with gr.Tabs():
         with gr.Tab("AI Chat"):
             gr.ChatInterface(chat,type="messages",chatbot=gr.Chatbot(type="messages",height=420))
+        if SPACE_AUTH_ENABLED:
+            with gr.Tab("Experimental Chat · owner only"):
+                gr.Markdown(
+                    "**Private experimental candidate. Not released, not safety-reviewed, and not the production model route.** "
+                    "The checkpoint and tokenizer hashes are checked before loading. Output is limited to 64 new tokens."
+                )
+                gr.ChatInterface(
+                    experimental_chat, type="messages",
+                    chatbot=gr.Chatbot(type="messages", height=420),
+                )
+        with gr.Tab("Packages"):
+            def _packages_view(request: gr.Request):
+                return render_packages(load_plans(), released_models(), getattr(request, "username", None))
+
+            def _packages_choose(plan_id, request: gr.Request):
+                return choose_plan(plan_id, getattr(request, "username", None))
+
+            _plan_ids = [p["id"] for p in (load_plans() or {}).get("plans", [])] or ["free"]
+            packages_md = gr.Markdown(render_packages(load_plans(), released_models(), None))
+            plan_pick = gr.Radio(_plan_ids, value=_plan_ids[0], label="Paket")
+            plan_msg = gr.Markdown()
+            gr.Button("Paketi seç / yükselt").click(_packages_choose, inputs=[plan_pick], outputs=plan_msg)
+            gr.Button("Paketleri yenile").click(_packages_view, inputs=[], outputs=packages_md)
         with gr.Tab("Code & Project"):
             p=gr.Textbox(lines=4,label="Code task");o=gr.Code(label="Generated code")
             gr.Button("Generate").click(code,inputs=p,outputs=o)
@@ -488,18 +838,118 @@ with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.them
             edit_fmt=gr.Dropdown(["docx","pdf","txt","md","json","csv"],value="docx",label="Edited copy format")
             edit_status=gr.Markdown();edit_download=gr.File(label="Edited copy")
             gr.Button("Create edited copy").click(edit_doc,inputs=[source_edit,find_text,replacement,edit_fmt],outputs=[edit_status,edit_download])
+
+        if SPACE_AUTH_ENABLED:
+            with gr.Tab("CONNECT"):
+                gr.Markdown(
+                    "### AETHRION CONNECT\\nShared first-party integrations. Provider credentials are stored encrypted. "
+                    "Permissions are separate for CHAT and EMAIL_AGENT. The current Space login is the user identity."
+                )
+                connect_refresh = gr.Button("Refresh connection status")
+                connect_status = gr.Markdown()
+                connect_refresh.click(connect_status_ui, outputs=connect_status)
+                with gr.Row():
+                    oauth_provider = gr.Dropdown(
+                        ["gmail", "outlook", "google_calendar", "google_drive"],
+                        value="gmail", label="OAuth provider",
+                    )
+                    oauth_start = gr.Button("Start account connection")
+                    oauth_disconnect = gr.Button("Disconnect provider")
+                oauth_result = gr.Markdown()
+                oauth_start.click(connect_oauth_ui, inputs=oauth_provider, outputs=oauth_result)
+                oauth_disconnect.click(connect_disconnect_ui, inputs=oauth_provider, outputs=oauth_result)
+                gr.Markdown("#### Generic IMAP/SMTP")
+                with gr.Row():
+                    imap_user = gr.Textbox(label="Mailbox username")
+                    imap_password = gr.Textbox(type="password", label="Provider-issued app password")
+                with gr.Row():
+                    imap_host = gr.Textbox(label="IMAP host")
+                    smtp_host = gr.Textbox(label="SMTP host")
+                    smtp_port = gr.Dropdown([465, 587], value=465, label="SMTP TLS port")
+                imap_result = gr.Markdown()
+                gr.Button("Verify and connect IMAP/SMTP").click(
+                    connect_imap_ui,
+                    inputs=[imap_user, imap_password, imap_host, smtp_host, smtp_port],
+                    outputs=[imap_result, imap_password],
+                )
+                gr.Markdown("#### Model-specific permissions")
+                with gr.Row():
+                    grant_provider = gr.Dropdown(
+                        ["gmail", "outlook", "google_calendar", "google_drive", "imap_smtp"],
+                        value="gmail", label="Provider",
+                    )
+                    grant_actor = gr.Dropdown(
+                        ["chat", "email_agent", "code", "research", "document", "vision",
+                         "image", "asr", "tts", "vocoder", "3d", "safety"],
+                        value="chat", label="Model / agent",
+                    )
+                with gr.Row():
+                    grant_operation = gr.Dropdown(
+                        ["read", "draft", "send", "modify", "delete"], value="read", label="Operation"
+                    )
+                    grant_scope = gr.Dropdown(
+                        ["mailbox:read", "mailbox:draft", "mailbox:send", "mailbox:modify",
+                         "mailbox:delete", "calendar:read", "calendar:modify", "calendar:delete",
+                         "drive:read", "drive:modify", "drive:delete"],
+                        value="mailbox:read", label="Exact resource scope",
+                    )
+                permission_result = gr.Markdown()
+                with gr.Row():
+                    gr.Button("Grant permission").click(
+                        connect_permission_ui,
+                        inputs=[grant_provider, grant_actor, grant_operation, grant_scope],
+                        outputs=permission_result,
+                    )
+                    gr.Button("Revoke permission").click(
+                        connect_revoke_ui,
+                        inputs=[grant_provider, grant_actor, grant_operation, grant_scope],
+                        outputs=permission_result,
+                    )
+                activity_result = gr.Markdown()
+                gr.Button("Load recent activity").click(connect_activity_ui, outputs=activity_result)
+
+            with gr.Tab("EMAIL_AGENT"):
+                gr.Markdown(
+                    "EMAIL_AGENT uses native AETHRION CHAT. Drafting never sends. "
+                    "Sending requires a separate email_agent mailbox:send permission and explicit confirmation. "
+                    "Automatic inbound replies are not enabled until provider webhooks are configured."
+                )
+                email_provider = gr.Dropdown(["gmail", "outlook"], value="gmail", label="Mailbox provider")
+                email_recipient = gr.Textbox(label="Recipient")
+                email_subject = gr.Textbox(label="Subject")
+                email_request = gr.Textbox(lines=5, label="What should the email say?")
+                email_status = gr.Markdown()
+                email_request_id = gr.Textbox(label="Draft request ID", interactive=False)
+                email_body = gr.Textbox(lines=12, label="Email draft")
+                gr.Button("Generate draft with AETHRION CHAT").click(
+                    email_agent_draft_ui,
+                    inputs=[email_provider, email_recipient, email_subject, email_request],
+                    outputs=[email_status, email_request_id, email_body],
+                )
+                email_confirm = gr.Checkbox(
+                    label="I reviewed this draft and explicitly confirm sending it", value=False
+                )
+                email_send_status = gr.Markdown()
+                gr.Button("Send confirmed draft").click(
+                    email_agent_send_ui,
+                    inputs=[email_provider, email_request_id, email_recipient,
+                            email_subject, email_body, email_confirm],
+                    outputs=[email_send_status, email_confirm],
+                )
         with gr.Tab("Audio"):
             a=gr.Audio(sources=["microphone","upload"],type="filepath")
             text=gr.Markdown();spoken=gr.Audio(type="filepath")
             gr.Button("Recognize and respond").click(voice,inputs=a,outputs=[text,spoken])
-    gr.Markdown("---\nCredentials stay in Space Secrets or short-lived OAuth sessions. Repository publishing is owner-only, allowlisted and PR-only. Uploaded project code is never executed. Training is not started from this interface.")
+    gr.Markdown("---\nCredentials stay in Space Secrets or short-lived OAuth sessions. Repository publishing is owner-only, allowlisted and PR-only. Uploaded project code is never executed. Training starts only from the owner-only session panel, after every data gate passes.")
 
 if __name__ == "__main__":
-    demo.queue(default_concurrency_limit=2, max_size=20).launch(
-        server_name="0.0.0.0",
-        server_port=int(os.environ.get("PORT", "7860")),
-        prevent_thread_lock=False,
-        ssr_mode=False,
-        auth=SPACE_AUTH,
-        show_error=True,
+    demo.queue(default_concurrency_limit=2, max_size=20)
+    combined_app = gr.mount_gradio_app(
+        api_app, demo, path="/", auth=SPACE_AUTH, ssr_mode=False
+    )
+    uvicorn.run(
+        combined_app,
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "7860")),
+        log_level="info",
     )

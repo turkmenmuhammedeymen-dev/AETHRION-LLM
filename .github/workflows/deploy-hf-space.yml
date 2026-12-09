@@ -1,17 +1,27 @@
 name: Deploy AETHRION-LLM to Hugging Face Space
 on:
   workflow_dispatch:
-  push:
-    branches: ["main"]
-    paths:
-      - "hf_space/**"
-      - "aethrion/**"
-      - "models/manifest.json"
-      - ".github/workflows/deploy-hf-space.yml"
 permissions:
   contents: read
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Security and plan checks
+        run: |
+          node scripts/secret-scan.js
+          node scripts/validate-plans.js
+      - name: Project validation
+        run: |
+          python3 -m unittest tests.test_plans
+
   deploy:
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +42,7 @@ jobs:
           mkdir -p "$staging/aethrion" "$staging/models"
           cp -a aethrion/. "$staging/aethrion/"
           cp models/manifest.json "$staging/models/manifest.json"
+          cp plans/plans.json "$staging/plans.json"
           echo "Staged canonical first-party AETHRION runtime."
           # Keep syntax-check bytecode outside the folder uploaded to the Space.
           PYTHONPYCACHEPREFIX="$RUNNER_TEMP/aethrion-pycache" \
