@@ -138,6 +138,29 @@ def preflight_model(root: str | Path, model_id: str) -> dict[str, Any]:
 
 
 
+def _run_forwarding_stop_signals(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
+    """Run a trainer and forward SIGTERM/SIGINT so it can checkpoint before pausing."""
+    import signal
+    child = subprocess.Popen(command, cwd=cwd)
+    previous = {}
+
+    def _forward(signum, _frame):
+        if child.poll() is None:
+            child.send_signal(signum)
+
+    for stop_signal in (signal.SIGINT, signal.SIGTERM):
+        try:
+            previous[stop_signal] = signal.signal(stop_signal, _forward)
+        except ValueError:  # not in the main thread
+            pass
+    try:
+        returncode = child.wait()
+    finally:
+        for stop_signal, handler in previous.items():
+            signal.signal(stop_signal, handler)
+    return subprocess.CompletedProcess(command, returncode)
+
+
 def _training_outcome(output_dir: Path, model_id: str, returncode: int) -> str:
     """Derive status from the trainer's durable report, never from exit code alone."""
     if returncode != 0:
@@ -174,74 +197,82 @@ def run_family(
     selected: list[str] | None = None,
     execute: bool = False,
     python_executable: str | None = None,
+    session_steps: int | None = None,
 ) -> dict[str, Any]:
     """Preflight the complete selection before launching any trainer."""
     repo = Path(root).resolve()
-    model_ids = selected or list(MODEL_IDS)
+    if session_steps is not None and (type(session_steps) is not int or session_steps < 1):
+        raise FamilyTrainingError("session_steps must be a positive integer.")
+    if type(execute) is not bool:
+        raise FamilyTrainingError("execute must be an explicit boolean.")
+    if selected is None:
+        model_ids = list(MODEL_IDS)
+    else:
+        if not isinstance(selected, list):
+            raise FamilyTrainingError("selected must be a list of model IDs or None.")
+        if not selected:
+            raise FamilyTrainingError(
+                "An explicit empty model selection is invalid; use selected=None to select all eleven models."
+            )
+        if any(not isinstance(model_id, str) or not model_id for model_id in selected):
+            raise FamilyTrainingError("Every selected model ID must be a non-empty string.")
+        model_ids = list(selected)
+    if python_executable is not None and (
+        not isinstance(python_executable, str) or not python_executable.strip()
+    ):
+        raise FamilyTrainingError("python_executable must be a non-empty string when provided.")
     if len(set(model_ids)) != len(model_ids):
         raise FamilyTrainingError("Duplicate model IDs are not allowed.")
     unknown = sorted(set(model_ids) - set(MODEL_IDS))
     if unknown:
         raise FamilyTrainingError("Unknown model IDs: " + ", ".join(unknown))
 
-    # Phase 1: validate every selected model. No subprocess may start here.
-    plans: dict[str, dict[str, Any]] = {}
-    failures: dict[str, str] = {}
+    rows: list[dict[str, Any]] = []
+    plans: list[dict[str, Any] | None] = []
+    # Phase 1: validate every selected model before starting any trainer.
     for model_id in model_ids:
         try:
             plan = preflight_model(repo, model_id)
             command = list(plan["command"])
             if python_executable:
                 command[0] = python_executable
-            plans[model_id] = {**plan, "command": command}
+            if session_steps is not None:
+                command.extend(["--session-steps", str(session_steps)])
+            plans.append({**plan, "command": command})
+            rows.append({**plan, "command": command, "status": "ready_not_started"})
         except Exception as exc:
-            failures[model_id] = f"{type(exc).__name__}: {exc}"
-
-    rows: list[dict[str, Any]] = []
-    if execute and failures:
-        # Atomic family policy: one blocked model prevents every selected trainer
-        # from starting, including models whose individual preflight succeeded.
-        for model_id in model_ids:
-            if model_id in failures:
-                rows.append({
-                    "model_id": model_id, "ready": False, "status": "blocked",
-                    "reason": failures[model_id],
-                })
-            else:
-                plan = plans[model_id]
-                rows.append({
-                    **plan, "status": "not_started_family_preflight_failed",
-                    "reason": "No model trainer was launched because another selected model failed preflight.",
-                })
-    elif not execute:
-        for model_id in model_ids:
-            if model_id in failures:
-                rows.append({
-                    "model_id": model_id, "ready": False, "status": "blocked",
-                    "reason": failures[model_id],
-                })
-            else:
-                rows.append({**plans[model_id], "status": "ready_not_started"})
-    else:
-        # Phase 2: only a fully preflighted selection reaches this loop.
-        for model_id in model_ids:
-            plan = plans[model_id]
-            try:
-                completed = subprocess.run(plan["command"], cwd=repo, check=False)
-            except OSError as exc:
-                rows.append({
-                    **plan,
-                    "status": "trainer_launch_failed_not_started",
-                    "launch_error": f"{type(exc).__name__}: {exc}",
-                })
-                continue
+            plans.append(None)
             rows.append({
-                **plan,
-                "status": _training_outcome(
-                    repo / plan["output_dir"], model_id, int(completed.returncode)
-                ),
-                "returncode": int(completed.returncode),
+                "model_id": model_id,
+                "ready": False,
+                "status": "blocked",
+                "reason": f"{type(exc).__name__}: {exc}",
             })
+
+    family_preflight_blocked = any(plan is None for plan in plans)
+    if execute and family_preflight_blocked:
+        # No subprocess is allowed to start until the entire requested family
+        # has passed preflight. Keep the individual ready/blocked diagnostics.
+        for row in rows:
+            if row.get("ready") is True:
+                row["status"] = "not_started_family_preflight_failed"
+                row["reason"] = "At least one selected model failed preflight; no model was started."
+    elif execute:
+        # Phase 2: all selected models are ready; now execute in the requested order.
+        for row, plan in zip(rows, plans):
+            assert plan is not None
+            try:
+                completed = _run_forwarding_stop_signals(plan["command"], repo)
+                row["status"] = _training_outcome(
+                    repo / plan["output_dir"], row["model_id"], int(completed.returncode)
+                )
+                row["returncode"] = int(completed.returncode)
+            except OSError as exc:
+                row["status"] = "trainer_launch_failed_not_started"
+                row["launch_error"] = f"{type(exc).__name__}: {exc}"
+            except Exception as exc:
+                row["status"] = "training_launch_failed_not_released"
+                row["reason"] = f"{type(exc).__name__}: {exc}"
 
     started = execute and any(
         row.get("status") in {
@@ -253,15 +284,27 @@ def run_family(
         }
         for row in rows
     )
+    failed_statuses = {
+        "training_failed_not_released",
+        "training_launch_failed_not_released",
+        "trainer_launch_failed_not_started",
+        "training_report_invalid_not_released",
+        "training_progress_invalid_not_released",
+        "trainer_exited_without_verified_report",
+        "trainer_report_unrecognized_not_released",
+    }
+    execution_failed_count = sum(row.get("status") in failed_statuses for row in rows)
     return {
         "format": "aethrion-family-training-run-v1",
         "execution_policy": "local_only",
         "model_count": len(rows),
         "ready_count": sum(row.get("ready") is True for row in rows),
         "blocked_count": sum(row.get("status") == "blocked" for row in rows),
+        "execution_failed_count": execution_failed_count,
         "training_started": bool(started),
         "released_count": 0,
         "execute_requested": bool(execute),
+        "execution_blocked_by_family_preflight": bool(execute and family_preflight_blocked),
         "models": rows,
         "note": (
             "A successful training process is not a release. Independent held-out "
@@ -281,11 +324,13 @@ def main() -> int:
         help="Actually run each model trainer after its complete data gate passes.",
     )
     parser.add_argument("--python", default=None, help="Python executable for child trainers.")
+    parser.add_argument("--session-steps", type=int, default=None,
+                        help="Maximum optimizer steps per model in this invocation; saves and pauses for resume.")
     parser.add_argument("--report", default=None, help="Optional JSON report output path.")
     args = parser.parse_args()
     report = run_family(
         args.root, selected=args.models, execute=args.execute,
-        python_executable=args.python,
+        python_executable=args.python, session_steps=args.session_steps,
     )
     rendered = json.dumps(report, ensure_ascii=False, indent=2)
     print(rendered)
@@ -295,7 +340,36 @@ def main() -> int:
         temporary = Path(str(target) + ".tmp")
         temporary.write_text(rendered + "\n", encoding="utf-8")
         temporary.replace(target)
-    return 0 if report["blocked_count"] == 0 else 2
+    if report["blocked_count"]:
+        return 2
+    failed_statuses = {
+        "training_failed_not_released",
+        "training_launch_failed_not_released",
+        "trainer_launch_failed_not_started",
+        "training_report_invalid_not_released",
+        "training_progress_invalid_not_released",
+        "trainer_exited_without_verified_report",
+        "trainer_report_unrecognized_not_released",
+    }
+    execution_failed_count = report.get("execution_failed_count")
+    if execution_failed_count is None:
+        execution_failed_count = sum(
+            row.get("status") in failed_statuses for row in report.get("models", [])
+        )
+    report["execution_failed_count"] = execution_failed_count
+    if args.execute and execution_failed_count:
+        print("TRAINING EXECUTION FAILED: one or more trainers did not produce a verified report.", file=sys.stderr)
+        # Rewrite the report with the failure count so automation can audit the result.
+        rendered = json.dumps(report, ensure_ascii=False, indent=2)
+        print(rendered, file=sys.stderr)
+        if args.report:
+            target = Path(args.report)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = Path(str(target) + ".tmp")
+            temporary.write_text(rendered + "\n", encoding="utf-8")
+            temporary.replace(target)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
