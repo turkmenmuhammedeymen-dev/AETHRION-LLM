@@ -56,7 +56,7 @@ jobs:
               fh.write("models=" + " ".join(chosen) + "\n")
               fh.write("blocked=" + str(len(blocked)) + "\n")
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: family-audit-before
           path: family-audit.json
@@ -92,7 +92,7 @@ jobs:
       - run: bash scripts/install_cpu_training_deps.sh full
       - name: Final read-only family audit (no release)
         run: python ci/run_model_family_audit.py --output family-audit-after.json || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: family-audit-after
           path: family-audit-after.json
