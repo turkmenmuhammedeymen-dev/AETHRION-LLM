@@ -328,13 +328,56 @@ class NativeModelRuntime:
         frame_count = int(lengths[0].item())
         mel = acoustic(context, alignment[:, :frame_count])
         waveform = vocoder(mel.transpose(1, 2))[0]
-        processor = self.processor("tts")
-        sample_rate = int(processor.get("sample_rate", 16000))
+        # VOCODER training data uses 16 kHz PCM; standalone vocoding must not
+        # require the separate TTS model or its processor to be installed.
+        sample_rate = 16000
         if not 8000 <= sample_rate <= 96000:
             raise NativeRuntimeError("TTS processor sample_rate must be between 8000 and 96000.")
         destination = Path(output_path) if output_path else Path(tempfile.gettempdir()) / (
             "aethrion-speech-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12] + ".wav"
         )
+        return write_wav(destination, waveform, sample_rate)
+
+
+    @torch.no_grad()
+    def vocode_mel(self, mel: Any, output_path: str | Path | None = None) -> Path:
+        """Convert a bounded TTS mel-spectrogram to WAV with the standalone VOCODER."""
+        try:
+            raw = np.asarray(mel)
+            if raw.dtype.kind not in {"f", "i", "u"}:
+                raise ValueError("mel values must be numeric and cannot be booleans or strings.")
+            array = raw.astype(np.float32, copy=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("mel must be a numeric [frames, mel_bins] array.") from exc
+        if (
+            array.ndim != 2 or array.shape[0] < 1 or array.shape[0] > 1200
+            or array.shape[1] < 16 or array.shape[1] > 128
+            or not np.isfinite(array).all()
+            or np.max(np.abs(array)) > 100.0
+        ):
+            raise ValueError("mel must be finite [1..1200, 16..128] data within the supported numeric range.")
+        expected_bins = int(self.registry.resolve("vocoder").model_config.get("mel_bins", 80))
+        if array.shape[1] != expected_bins:
+            raise ValueError("mel bin count does not match the released VOCODER model.")
+        model = self.model("vocoder")
+        tensor = torch.from_numpy(array.T.copy()).unsqueeze(0).to(self.device)
+        waveform = model(tensor)[0]
+        if (
+            waveform.ndim != 1 or waveform.numel() < 1
+            or not torch.isfinite(waveform).all()
+            or waveform.abs().max().item() > 1.001
+        ):
+            raise NativeRuntimeError("VOCODER produced an invalid or out-of-range waveform.")
+        processor = self.processor("tts")
+        sample_rate = int(processor.get("sample_rate", 16000))
+        if not 8000 <= sample_rate <= 96000:
+            raise NativeRuntimeError("TTS processor sample_rate must be between 8000 and 96000.")
+        from aethrion.audio_features import write_wav
+        if output_path is None:
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
+                destination = Path(handle.name)
+        else:
+            destination = Path(output_path)
         return write_wav(destination, waveform, sample_rate)
 
     @torch.no_grad()
@@ -390,6 +433,10 @@ class NativeModelRuntime:
         if capability == "tts":
             output = self.synthesize_wav(prompt)
             return {"audio_path": str(output), "format": "wav", "model": "AETHRION-TTS"}
+        if capability == "vocoder":
+            mel = options.get("mel")
+            output = self.vocode_mel(mel)
+            return {"audio_path": str(output), "format": "wav", "model": "AETHRION-VOCODER"}
         if capability == "3d":
             output = self.generate_point_cloud(
                 prompt,

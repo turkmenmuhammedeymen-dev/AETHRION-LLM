@@ -48,6 +48,77 @@ class TrainingUtilityTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validate_base_training_config(candidate)
 
+    def test_base_training_config_rejects_missing_fields_and_invalid_types(self):
+        from aethrion.train import validate_base_training_config
+
+        valid = {
+            "seed": 1337, "data_path": "corpus.txt", "tokenizer_path": "tokenizer.json",
+            "output_dir": "artifacts", "vocab_size": 256, "block_size": 8,
+            "n_layer": 1, "n_head": 2, "n_embd": 16, "dropout": 0.1,
+            "batch_size": 2, "gradient_accumulation_steps": 1,
+            "learning_rate": 0.001, "min_learning_rate": 0.0001,
+            "weight_decay": 0.0, "max_steps": 10, "warmup_steps": 2,
+            "eval_interval": 1, "eval_batches": 1, "save_interval": 1,
+            "grad_clip": 1.0, "amp": False,
+        }
+        for field in valid:
+            candidate = dict(valid)
+            del candidate[field]
+            with self.subTest(missing=field):
+                with self.assertRaises(ValueError):
+                    validate_base_training_config(candidate)
+
+        integer_fields = (
+            "vocab_size", "block_size", "n_layer", "n_head", "n_embd",
+            "batch_size", "gradient_accumulation_steps", "max_steps",
+            "warmup_steps", "eval_interval", "eval_batches", "save_interval", "seed",
+        )
+        for field in integer_fields:
+            for invalid in (True, 1.5, "2"):
+                candidate = dict(valid)
+                candidate[field] = invalid
+                with self.subTest(field=field, invalid=invalid):
+                    with self.assertRaises(ValueError):
+                        validate_base_training_config(candidate)
+
+    def test_base_training_config_enforces_architecture_and_path_boundaries(self):
+        from aethrion.train import validate_base_training_config
+
+        valid = {
+            "seed": 1337, "data_path": "corpus.txt", "tokenizer_path": "tokenizer.json",
+            "output_dir": "artifacts", "vocab_size": 256, "block_size": 8,
+            "n_layer": 1, "n_head": 2, "n_embd": 16, "dropout": 0.1,
+            "batch_size": 2, "gradient_accumulation_steps": 1,
+            "learning_rate": 0.001, "min_learning_rate": 0.0001,
+            "weight_decay": 0.0, "max_steps": 10, "warmup_steps": 2,
+            "eval_interval": 1, "eval_batches": 1, "save_interval": 1,
+            "grad_clip": 1.0, "amp": False,
+        }
+        invalid_cases = (
+            ("vocab_size", 255), ("vocab_size", 262145),
+            ("block_size", 7), ("block_size", 16385),
+            ("n_layer", 0), ("n_layer", 257),
+            ("n_head", 0), ("n_head", 257),
+            ("n_embd", 7), ("n_embd", 16385),
+            ("batch_size", 0), ("batch_size", 4097),
+            ("gradient_accumulation_steps", 0),
+            ("gradient_accumulation_steps", 4097),
+            ("max_steps", 0), ("max_steps", 10_000_001),
+            ("warmup_steps", -1), ("warmup_steps", 10_000_001),
+            ("eval_interval", 0), ("eval_batches", 0), ("save_interval", 0),
+            ("dropout", -0.01), ("dropout", 1.0),
+            ("learning_rate", 0.0), ("min_learning_rate", -0.01),
+            ("weight_decay", -0.01), ("grad_clip", 0.0),
+            ("data_path", ""), ("tokenizer_path", "  "), ("output_dir", None),
+            ("amp", 0),
+        )
+        for field, invalid in invalid_cases:
+            candidate = dict(valid)
+            candidate[field] = invalid
+            with self.subTest(field=field, invalid=invalid):
+                with self.assertRaises(ValueError):
+                    validate_base_training_config(candidate)
+
     def test_checkpoint_rejects_unsafe_pickle_objects(self):
         import hashlib
 
@@ -203,15 +274,16 @@ class TrainingUtilityTests(unittest.TestCase):
                 "--source-root", str(raw_dir),
                 "--corpus-report", str(corpus_report),
             ]
-            first = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=120)
+            first = subprocess.run(command + ["--session-steps", "1"], cwd=root, capture_output=True, text=True, timeout=120)
             self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
             checkpoint_path = output / "checkpoint_last.pt"
             self.assertTrue(checkpoint_path.exists())
             self.assertTrue((output / "progress.json").is_file())
+            self.assertEqual(json.loads((output / "progress.json").read_text(encoding="utf-8"))["status"], "interrupted")
             self.assertTrue((output / "metrics.jsonl").is_file())
             config["max_steps"] = 3
             config_path.write_text(json.dumps(config), encoding="utf-8")
-            resumed = subprocess.run(command + ["--resume", str(checkpoint_path)],
+            resumed = subprocess.run(command + ["--resume", str(checkpoint_path), "--session-steps", "2"],
                                      cwd=root, capture_output=True, text=True, timeout=120)
             self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
             checkpoint = load_checkpoint(checkpoint_path, map_location="cpu")
@@ -291,6 +363,40 @@ class TrainingUtilityTests(unittest.TestCase):
 
             self.assertEqual(recovered["step"], 0)
             self.assertTrue(any("safely loaded" in str(item.message) for item in caught))
+
+
+class BaseArchitecturePreflightContractTests(unittest.TestCase):
+    def test_base_config_rejects_embedding_width_not_divisible_by_attention_heads(self):
+        from aethrion.train import validate_base_training_config
+
+        cfg = {
+            "seed": 42, "data_path": "data.txt", "tokenizer_path": "tokenizer.json",
+            "output_dir": "out", "vocab_size": 256, "block_size": 8,
+            "n_layer": 1, "n_head": 3, "n_embd": 16, "dropout": 0.0,
+            "batch_size": 1, "gradient_accumulation_steps": 1,
+            "learning_rate": 0.001, "min_learning_rate": 0.0001,
+            "weight_decay": 0.0, "max_steps": 2, "warmup_steps": 1,
+            "eval_interval": 1, "eval_batches": 1, "save_interval": 1,
+            "grad_clip": 1.0, "amp": False,
+        }
+        with self.assertRaisesRegex(ValueError, "n_embd must be divisible by n_head"):
+            validate_base_training_config(cfg)
+
+    def test_base_config_accepts_valid_attention_head_divisibility(self):
+        from aethrion.train import validate_base_training_config
+
+        cfg = {
+            "seed": 42, "data_path": "data.txt", "tokenizer_path": "tokenizer.json",
+            "output_dir": "out", "vocab_size": 256, "block_size": 8,
+            "n_layer": 1, "n_head": 4, "n_embd": 16, "dropout": 0.0,
+            "batch_size": 1, "gradient_accumulation_steps": 1,
+            "learning_rate": 0.001, "min_learning_rate": 0.0001,
+            "weight_decay": 0.0, "max_steps": 2, "warmup_steps": 1,
+            "eval_interval": 1, "eval_batches": 1, "save_interval": 1,
+            "grad_clip": 1.0, "amp": False,
+        }
+        validate_base_training_config(cfg)
+
 
 if __name__ == "__main__":
     unittest.main()

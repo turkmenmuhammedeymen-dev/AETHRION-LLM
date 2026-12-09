@@ -18,6 +18,7 @@ class Capability(str, Enum):
     THREE_D = "3d"
     ASR = "asr"
     TTS = "tts"
+    VOCODER = "vocoder"
     RESEARCH = "research"
     DOCUMENT = "document"
     SAFETY = "safety"
