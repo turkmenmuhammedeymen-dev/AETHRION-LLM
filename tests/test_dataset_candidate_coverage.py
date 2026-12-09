@@ -34,9 +34,24 @@ class DatasetCandidateCoverageTests(unittest.TestCase):
     def test_third_party_candidates_are_explicitly_prohibited(self):
         root = Path(__file__).resolve().parents[1]
         payload = json.loads((root / "data" / "dataset_candidates.json").read_text(encoding="utf-8"))
-        for candidate in payload["candidates"]:
-            if candidate["id"] == "aethrion-safe-original-curated-v1":
-                continue
+        safe_track = [
+            candidate for candidate in payload["candidates"]
+            if candidate["id"] == "aethrion-safe-original-curated-v1"
+        ]
+        self.assertEqual(len(safe_track), 1)
+        safe_track = safe_track[0]
+        self.assertEqual(safe_track["review_status"], "authoring_and_independent_human_review_required")
+        self.assertIs(safe_track["authoring_track_created"], False)
+        self.assertIs(safe_track["independent_human_review_completed"], False)
+        self.assertIs(safe_track["downloaded"], False)
+        self.assertIs(safe_track["training_allowed"], False)
+
+        third_party_candidates = [
+            candidate for candidate in payload["candidates"]
+            if candidate["id"] != "aethrion-safe-original-curated-v1"
+        ]
+        self.assertEqual(len(third_party_candidates), 14)
+        for candidate in third_party_candidates:
             self.assertEqual(candidate["review_status"], "prohibited_by_first_party_only_policy")
             self.assertIs(candidate["owner_review_authorized"], False)
             self.assertIs(candidate["downloaded"], False)
@@ -63,6 +78,7 @@ class DatasetCandidateCoverageTests(unittest.TestCase):
                     "--output-dir", str(output), "--max-records", "1",
                 ],
                 cwd=root,
+                check=False,
                 capture_output=True,
                 text=True,
                 timeout=30,

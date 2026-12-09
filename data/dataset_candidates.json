@@ -376,6 +376,8 @@
       "declared_license": "Original AETHRION-authored and human-reviewed content; corpus not yet created",
       "review_status": "authoring_and_independent_human_review_required",
       "owner_review_authorized": true,
+      "authoring_track_created": false,
+      "independent_human_review_completed": false,
       "downloaded": false,
       "training_allowed": false,
       "blockers": [
