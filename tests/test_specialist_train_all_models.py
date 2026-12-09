@@ -231,5 +231,63 @@ class SpecialistFamilyTrainingSmokeTests(unittest.TestCase):
                 self.assertTrue((output / "training_report.json").is_file())
 
 
+    def test_modality_shape_contracts_reject_invalid_inputs_for_every_specialist(self):
+        from aethrion.specialist_data import (
+            SpecialistDataError,
+            _validate_modality_shapes,
+        )
+
+        def _invalidate_vocoder_mask(arrays):
+            arrays["waveform_mask"] = arrays["waveform_mask"].astype(np.int8)
+            arrays["waveform_mask"][0, 0] = 2
+
+        invalidators = {
+            "code": lambda a: a.__setitem__("token_ids", a["token_ids"][:, :1]),
+            "vision": lambda a: a.__setitem__("images", a["images"][:, :2]),
+            "image": lambda a: a.__setitem__("images", a["images"][:, :2]),
+            "asr": lambda a: a["input_lengths"].__setitem__(0, 0),
+            "tts": lambda a: a["frame_to_token"].__setitem__((0, 0), 99),
+            "vocoder": lambda a: _invalidate_vocoder_mask(a),
+            "3d": lambda a: a.__setitem__("points", a["points"][:, :, :2]),
+            "research": lambda a: a.__setitem__("query_ids", a["query_ids"].astype(np.float32)),
+            "document": lambda a: a.__setitem__("boxes", a["boxes"][:, :, :3]),
+            "safety": lambda a: a["decision_labels"].__setitem__(0, 3),
+        }
+
+        for model_id in MODEL_CONFIGS:
+            with self.subTest(model_id=model_id):
+                valid_arrays = self._arrays(model_id)
+                _validate_modality_shapes(model_id, valid_arrays, len(valid_arrays["sample_id"]))
+
+                invalid_arrays = self._arrays(model_id)
+                invalidators[model_id](invalid_arrays)
+                with self.assertRaises(SpecialistDataError):
+                    _validate_modality_shapes(
+                        model_id, invalid_arrays, len(invalid_arrays["sample_id"])
+                    )
+
+
+    def test_specialist_value_and_label_contracts_reject_invalid_data(self):
+        from aethrion.specialist_train import _validate_model_data_compatibility
+
+        cases = [
+            ("vision", "uint8 pixels", lambda a, c: a.__setitem__("images", a["images"].astype(np.float32))),
+            ("image", "uint8 pixels", lambda a, c: a.__setitem__("images", a["images"].astype(np.float32))),
+            ("asr", "blank token", lambda a, c: a["targets"].__setitem__((0, 0), c["blank_id"])),
+            ("vocoder", "contiguous valid prefix", lambda a, c: (a["waveform_mask"][0].__setitem__(4, False), a["waveform_mask"][0].__setitem__(5, True))),
+            ("document", "layout IDs", lambda a, c: a["layout_ids"].__setitem__((0, 0), c["layout_vocab_size"])),
+            ("document", "tag labels", lambda a, c: a["tag_labels"].__setitem__((0, 0), c["tag_classes"])),
+            ("safety", "reason label width", lambda a, c: a.__setitem__("reason_labels", a["reason_labels"][:, :-1])),
+        ]
+
+        for model_id, expected_message, invalidate in cases:
+            with self.subTest(model_id=model_id, expected_message=expected_message):
+                arrays = self._arrays(model_id)
+                config = dict(MODEL_CONFIGS[model_id])
+                invalidate(arrays, config)
+                with self.assertRaisesRegex(ValueError, expected_message):
+                    _validate_model_data_compatibility(model_id, arrays, config)
+
+
 if __name__ == "__main__":
     unittest.main()

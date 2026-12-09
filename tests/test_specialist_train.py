@@ -115,6 +115,23 @@ class SpecialistTrainingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "escapes"):
                 train_specialist(config, root / "missing-manifest.json")
 
+    def test_fresh_specialist_run_refuses_existing_outputs_before_dataset_access(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = self._config(root)
+            output = Path(config["output_dir"])
+            output.mkdir()
+            marker = output / "keep-me.txt"
+            marker.write_text("existing training artifact", encoding="utf-8")
+
+            with patch("aethrion.specialist_train.validate_specialist_dataset") as validate:
+                with self.assertRaisesRegex(ValueError, "Refusing to overwrite existing specialist training outputs"):
+                    train_specialist(config, root / "missing-manifest.json")
+
+            validate.assert_not_called()
+            self.assertEqual(marker.read_text(encoding="utf-8"), "existing training artifact")
+            self.assertEqual(sorted(path.name for path in output.iterdir()), ["keep-me.txt"])
+
     def test_invalid_numeric_specialist_config_fails_before_dataset_access(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -296,6 +313,129 @@ class SpecialistTrainingTests(unittest.TestCase):
             self.assertEqual(second["dataset_sha256"], first["dataset_sha256"])
             self.assertEqual(second["release_status"], "NOT_RELEASED")
 
+
+    def test_specialist_bounded_session_saves_and_resumes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = self._fixture(root, approved=True)
+            config = self._config(root)
+            config["max_steps"] = 2
+            paused = train_specialist(config, manifest, session_steps=1)
+            self.assertEqual(paused["status"], "training_interrupted_not_released")
+            checkpoint = root / "artifacts" / "checkpoint_last.pt"
+            self.assertTrue(checkpoint.is_file())
+            self.assertTrue(Path(str(checkpoint) + ".sha256").is_file())
+
+            resumed = train_specialist(
+                config, manifest, resume=checkpoint, session_steps=1
+            )
+            self.assertEqual(resumed["status"], "training_complete_not_released")
+            self.assertEqual(resumed["steps"], 2)
+            self.assertEqual(resumed["release_status"], "NOT_RELEASED")
+
+    def test_specialist_checkpoint_recovers_when_latest_checksum_sidecar_is_corrupt(self):
+        import warnings
+        from aethrion.specialist_train import _load_checkpoint, _save_checkpoint
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "checkpoint_last.pt"
+            payload = {
+                "format": "aethrion-specialist-checkpoint-v2",
+                "model_id": "code", "step": 0, "model_config": {},
+                "model_state": {}, "optimizer_state": {},
+                "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
+                "manifest_sha256": "2" * 64, "rng_state": {},
+                "training_config": {
+                    "seed": 11, "batch_size": 2, "learning_rate": 0.001,
+                    "weight_decay": 0.0, "grad_clip": 1.0,
+                    "eval_interval": 1, "save_interval": 1, "max_steps": 2,
+                },
+            }
+            _save_checkpoint(checkpoint, payload)
+            _save_checkpoint(checkpoint, {**payload, "step": 1})
+            Path(str(checkpoint) + ".sha256").write_text("invalid-sidecar\\n", encoding="ascii")
+
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                recovered = _load_checkpoint(checkpoint, torch.device("cpu"))
+
+            self.assertEqual(recovered["step"], 0)
+            self.assertTrue(any("recovering from" in str(item.message) for item in caught))
+
+    def test_specialist_checkpoint_fails_closed_when_both_checksum_sidecars_are_corrupt(self):
+        from aethrion.specialist_train import _load_checkpoint, _save_checkpoint
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "checkpoint_last.pt"
+            payload = {
+                "format": "aethrion-specialist-checkpoint-v2",
+                "model_id": "code", "step": 0, "model_config": {},
+                "model_state": {}, "optimizer_state": {},
+                "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
+                "manifest_sha256": "2" * 64, "rng_state": {},
+                "training_config": {
+                    "seed": 11, "batch_size": 2, "learning_rate": 0.001,
+                    "weight_decay": 0.0, "grad_clip": 1.0,
+                    "eval_interval": 1, "save_interval": 1, "max_steps": 2,
+                },
+            }
+            _save_checkpoint(checkpoint, payload)
+            _save_checkpoint(checkpoint, {**payload, "step": 1})
+            Path(str(checkpoint) + ".sha256").write_text("invalid-latest\\n", encoding="ascii")
+            Path(str(checkpoint) + ".previous.sha256").write_text("invalid-previous\\n", encoding="ascii")
+
+            with self.assertRaisesRegex(ValueError, "integrity verification failed"):
+                _load_checkpoint(checkpoint, torch.device("cpu"))
+
+
+    def test_specialist_checkpoint_rejects_invalid_verified_payload_and_recovers_previous(self):
+        import warnings
+        from aethrion.specialist_train import _load_checkpoint, _save_checkpoint
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "checkpoint_last.pt"
+            valid = {
+                "format": "aethrion-specialist-checkpoint-v2",
+                "model_id": "code", "step": 4, "model_config": {},
+                "model_state": {}, "optimizer_state": {},
+                "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
+                "manifest_sha256": "2" * 64, "rng_state": {},
+                "training_config": {
+                    "seed": 11, "batch_size": 2, "learning_rate": 0.001,
+                    "weight_decay": 0.0, "grad_clip": 1.0,
+                    "eval_interval": 1, "save_interval": 1, "max_steps": 8,
+                },
+            }
+            invalid_payloads = [
+                ("unsupported format", {**valid, "format": "unknown"}),
+                ("missing required field", {key: value for key, value in valid.items() if key != "rng_state"}),
+                ("negative step", {**valid, "step": -1}),
+                ("boolean step", {**valid, "step": True}),
+                ("empty training config", {**valid, "training_config": {}}),
+                ("non-object training config", {**valid, "training_config": []}),
+            ]
+
+            writer_rejects = {"unsupported format", "empty training config", "non-object training config"}
+            for label, invalid in invalid_payloads:
+                with self.subTest(label=label):
+                    _save_checkpoint(checkpoint, valid)
+                    if label in writer_rejects:
+                        # The writer refuses these payloads up front, so the verified
+                        # checkpoint on disk must be left untouched and load cleanly.
+                        with self.assertRaises(ValueError):
+                            _save_checkpoint(checkpoint, invalid)
+                        with warnings.catch_warnings(record=True) as caught:
+                            warnings.simplefilter("always")
+                            recovered = _load_checkpoint(checkpoint, torch.device("cpu"))
+                        self.assertEqual(recovered["step"], 4)
+                        self.assertFalse(any("recovering from" in str(item.message) for item in caught))
+                        continue
+                    _save_checkpoint(checkpoint, invalid)
+                    with warnings.catch_warnings(record=True) as caught:
+                        warnings.simplefilter("always")
+                        recovered = _load_checkpoint(checkpoint, torch.device("cpu"))
+                    self.assertEqual(recovered["step"], 4)
+                    self.assertTrue(any("recovering from" in str(item.message) for item in caught))
 
 if __name__ == "__main__":
     unittest.main()
