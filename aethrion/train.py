@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from aethrion.model import AETHRIONLM, ModelConfig
 from aethrion.tokenizer import ByteBPETokenizer, validate_tokenizer_provenance
-from aethrion.checkpoint import load_checkpoint, save_checkpoint, sha256_file, write_json_atomic
+from aethrion.checkpoint import load_checkpoint, reconcile_metrics_jsonl, save_checkpoint, sha256_file, write_json_atomic
 from aethrion.training_config import require_finite_number, require_int
 
 _STOP_REQUESTED = False
@@ -116,6 +116,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="configs/small.json")
     parser.add_argument("--resume", default=None)
+    parser.add_argument("--session-steps", type=int, default=None,
+                        help="Pause safely after this many optimizer steps; resume with the same config.")
     parser.add_argument("--dataset-manifest", required=True,
                         help="Dataset manifest; training_allowed must be explicitly true.")
     parser.add_argument("--source-manifest", required=True,
@@ -129,6 +131,8 @@ def main() -> None:
     parser.add_argument("--session-id", required=False, default=None)
     parser.add_argument("--attempt-id", required=False, default=None)
     args = parser.parse_args()
+    if args.session_steps is not None and args.session_steps < 1:
+        parser.error("--session-steps must be a positive integer")
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
     required = (
         "seed", "data_path", "tokenizer_path", "output_dir", "vocab_size",
@@ -220,6 +224,16 @@ def main() -> None:
     output = Path(cfg["output_dir"]); output.mkdir(parents=True, exist_ok=True)
     metrics_path = output / "metrics.jsonl"
     progress_path = output / "progress.json"
+    if args.resume:
+        discarded = reconcile_metrics_jsonl(metrics_path, checkpoint_step)
+        if discarded:
+            print(f"Recovery discarded {discarded} uncommitted or invalid metrics row(s).", flush=True)
+        write_json_atomic({
+            "status": "resuming",
+            "step": checkpoint_step,
+            "max_steps": cfg["max_steps"],
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        }, progress_path)
     started = time.perf_counter()
     last_metrics = {}
     global _STOP_REQUESTED
@@ -251,7 +265,12 @@ def main() -> None:
         if not torch.isfinite(grad_norm).item():
             raise FloatingPointError(f"Non-finite BASE gradient norm at step {step}.")
         scaler.step(optimizer); scaler.update()
-        if step % cfg["eval_interval"] == 0:
+        session_limit_reached = (
+            args.session_steps is not None
+            and (step - start_step + 1) >= args.session_steps
+            and step < cfg["max_steps"] - 1
+        )
+        if step % cfg["eval_interval"] == 0 or session_limit_reached or _STOP_REQUESTED:
             last_metrics = estimate_loss(model, train_data, val_data, cfg, device)
             elapsed = max(time.perf_counter() - started, 1e-9)
             tokens_processed = (step + 1) * cfg["batch_size"] * cfg["block_size"] * cfg["gradient_accumulation_steps"]
@@ -277,6 +296,7 @@ def main() -> None:
             step % cfg["save_interval"] == 0
             or step == cfg["max_steps"] - 1
             or _STOP_REQUESTED
+            or session_limit_reached
         )
         if should_save:
             checkpoint_generation += 1
@@ -303,7 +323,7 @@ def main() -> None:
             checksum = save_checkpoint(payload, target)
             print(f"Checkpoint saved at step {step} | sha256={checksum}", flush=True)
 
-        if _STOP_REQUESTED:
+        if _STOP_REQUESTED or session_limit_reached:
             elapsed = max(time.perf_counter() - started, 1e-9)
             timestamp_utc = datetime.now(timezone.utc).isoformat()
             write_json_atomic({
@@ -403,6 +423,8 @@ def validate_base_training_config(cfg: dict) -> None:
         raise ValueError("min_learning_rate must not exceed learning_rate.")
     if cfg["warmup_steps"] > cfg["max_steps"]:
         raise ValueError("warmup_steps must not exceed max_steps.")
+    if cfg["n_embd"] % cfg["n_head"] != 0:
+        raise ValueError("n_embd must be divisible by n_head for the BASE attention heads.")
     if type(cfg.get("amp")) is not bool:
         raise ValueError("amp must be a JSON boolean.")
     for name in ("data_path", "tokenizer_path", "output_dir"):

@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -55,8 +56,8 @@ class SpecialistPreparationTests(unittest.TestCase):
             ByteBPETokenizer().save(base_tokenizer)
             result = prepare_text_dataset(
                 source, model_id="chat", output_root=root / "prepared",
-                license_name="Unit test only", permitted_use="CI fixture only",
-                evidence_uri="unit-test://source", source_uri="unit-test://dataset",
+                license_name="CC0-1.0", permitted_use="Training permitted under CC0-1.0; evaluation is also permitted for this synthetic test fixture",
+                evidence_uri="https://example.invalid/source", source_uri="unit-test://dataset",
                 max_length=64, tokenizer_source_path=base_tokenizer,
             )
             with np.load(result["dataset"], allow_pickle=False) as arrays:
@@ -84,6 +85,69 @@ class SpecialistPreparationTests(unittest.TestCase):
                 )
                 self.assertEqual(validated["model_id"], "chat")
                 self.assertGreater(validated["split_counts"]["train"], 0)
+
+    def test_all_text_specialists_refuse_existing_outputs_before_input_processing(self):
+        for model_id in ("chat", "code", "research", "document", "safety"):
+            with self.subTest(model_id=model_id), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                manifests = root / "prepared" / "manifests"
+                destination = manifests / model_id
+                destination.mkdir(parents=True)
+                marker = destination / "preserve.txt"
+                marker.write_text("keep", encoding="utf-8")
+
+                with patch("aethrion.specialist_prepare._read_jsonl") as read_jsonl:
+                    with self.assertRaisesRegex(PreparationError, "Refusing to overwrite"):
+                        prepare_text_dataset(
+                            root / "missing-input.jsonl", model_id=model_id,
+                            output_root=root / "prepared",
+                            license_name="Unit-test fixture",
+                            permitted_use="CI only",
+                            evidence_uri="unit-test://evidence",
+                            source_uri="unit-test://source",
+                        )
+                    read_jsonl.assert_not_called()
+
+                self.assertEqual(marker.read_text(encoding="utf-8"), "keep")
+                self.assertFalse((destination / "dataset.npz").exists())
+
+    def test_chat_preparation_refuses_to_overwrite_existing_artifacts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "chat.jsonl"
+            rows = [
+                {
+                    "id": f"chat-{index}",
+                    "group_id": f"group-{index}",
+                    "prompt": f"Original prompt {index}?",
+                    "response": f"Original response {index}.",
+                }
+                for index in range(90)
+            ]
+            self._write_jsonl(source, rows)
+            base_tokenizer = root / "base-tokenizer.json"
+            ByteBPETokenizer().save(base_tokenizer)
+
+            manifests = root / "prepared" / "manifests"
+            destination = manifests / "chat"
+            destination.mkdir(parents=True)
+            marker = destination / "source.jsonl"
+            marker.write_text("preserve this existing artifact", encoding="utf-8")
+            existing_manifest = manifests / "chat.json"
+            existing_manifest.write_text('{"existing": true}', encoding="utf-8")
+
+            with self.assertRaisesRegex(PreparationError, "Refusing to overwrite"):
+                prepare_text_dataset(
+                    source, model_id="chat", output_root=root / "prepared",
+                    license_name="CC0-1.0", permitted_use="CI fixture only",
+                    evidence_uri="https://example.invalid/source",
+                    source_uri="unit-test://dataset", max_length=64,
+                    tokenizer_source_path=base_tokenizer,
+                )
+
+            self.assertEqual(marker.read_text(encoding="utf-8"), "preserve this existing artifact")
+            self.assertEqual(existing_manifest.read_text(encoding="utf-8"), '{"existing": true}')
+            self.assertFalse((destination / "dataset.npz").exists())
 
     def test_document_rejects_misaligned_boxes(self):
         with tempfile.TemporaryDirectory() as directory:

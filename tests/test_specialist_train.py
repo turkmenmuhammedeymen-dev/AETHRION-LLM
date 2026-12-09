@@ -516,6 +516,102 @@ class SpecialistTrainingTests(unittest.TestCase):
             self.assertFalse(checkpoint.exists())
             self.assertFalse(Path(str(checkpoint) + ".previous").exists())
 
+    def test_specialist_bounded_session_saves_and_resumes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = self._fixture(root, approved=True)
+            config = self._config(root)
+            config["max_steps"] = 2
+            paused = train_specialist(config, manifest, session_steps=1)
+            self.assertEqual(paused["status"], "training_interrupted_not_released")
+            checkpoint = root / "artifacts" / "checkpoint_last.pt"
+            self.assertTrue(checkpoint.is_file())
+            self.assertTrue(Path(str(checkpoint) + ".sha256").is_file())
+
+            resumed = train_specialist(
+                config, manifest, resume=checkpoint, session_steps=1
+            )
+            self.assertEqual(resumed["status"], "training_complete_not_released")
+            self.assertEqual(resumed["steps"], 2)
+            self.assertEqual(resumed["release_status"], "NOT_RELEASED")
+
+    def test_specialist_resume_reconciles_metrics_to_verified_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = self._fixture(root, approved=True)
+            config = self._config(root)
+            config["max_steps"] = 2
+            train_specialist(config, manifest, session_steps=1)
+            checkpoint = root / "artifacts" / "checkpoint_last.pt"
+            metrics_path = root / "artifacts" / "metrics.jsonl"
+            with metrics_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"step": 99, "train_loss": 1.0}) + "\n")
+
+            train_specialist(config, manifest, resume=checkpoint, session_steps=1)
+
+            steps = [
+                json.loads(line)["step"]
+                for line in metrics_path.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(steps, [0, 1])
+
+    def test_specialist_checkpoint_recovers_when_latest_checksum_sidecar_is_corrupt(self):
+        import warnings
+
+        from aethrion.specialist_train import _capture_rng_state, _load_checkpoint, _save_checkpoint
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "checkpoint_last.pt"
+            payload = {
+                "format": "aethrion-specialist-checkpoint-v2",
+                "model_id": "code", "step": 0, "model_config": {},
+                "model_state": {}, "optimizer_state": {},
+                "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
+                "manifest_sha256": "2" * 64, "rng_state": _capture_rng_state(),
+                "training_config": {
+                    "seed": 11, "batch_size": 2, "learning_rate": 0.001,
+                    "weight_decay": 0.0, "grad_clip": 1.0,
+                    "eval_interval": 1, "save_interval": 1, "max_steps": 2,
+                },
+            }
+            _save_checkpoint(checkpoint, payload)
+            _save_checkpoint(checkpoint, {**payload, "step": 1})
+            Path(str(checkpoint) + ".sha256").write_text("invalid-sidecar\n", encoding="ascii")
+
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                recovered = _load_checkpoint(checkpoint, torch.device("cpu"))
+
+            self.assertEqual(recovered["step"], 0)
+            self.assertTrue(any("recovering from" in str(item.message) for item in caught))
+
+    def test_specialist_checkpoint_fails_closed_when_both_checksum_sidecars_are_corrupt(self):
+        from aethrion.specialist_train import _capture_rng_state, _load_checkpoint, _save_checkpoint
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "checkpoint_last.pt"
+            payload = {
+                "format": "aethrion-specialist-checkpoint-v2",
+                "model_id": "code", "step": 0, "model_config": {},
+                "model_state": {}, "optimizer_state": {},
+                "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
+                "manifest_sha256": "2" * 64, "rng_state": _capture_rng_state(),
+                "training_config": {
+                    "seed": 11, "batch_size": 2, "learning_rate": 0.001,
+                    "weight_decay": 0.0, "grad_clip": 1.0,
+                    "eval_interval": 1, "save_interval": 1, "max_steps": 2,
+                },
+            }
+            _save_checkpoint(checkpoint, payload)
+            _save_checkpoint(checkpoint, {**payload, "step": 1})
+            Path(str(checkpoint) + ".sha256").write_text("invalid-latest\n", encoding="ascii")
+            Path(str(checkpoint) + ".previous.sha256").write_text(
+                "invalid-previous\n", encoding="ascii"
+            )
+
+            with self.assertRaisesRegex(ValueError, "integrity verification failed"):
+                _load_checkpoint(checkpoint, torch.device("cpu"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,188 @@
+# GitHub Actions twin of the CircleCI pipeline (CircleCI free credits are exhausted).
+# Secrets needed (Settings -> Secrets and variables -> Actions): HF_TOKEN, AETHRION_SPACE_USERNAME, AETHRION_SPACE_PASSWORD.
+name: aethrion
+
+# Keep only the newest CI/deploy attempt for each branch or PR.
+concurrency:
+  # Manual training/audit runs get their own group so later pushes never cancel them.
+  group: aethrion-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "deploy (publish current main to the Space), train-complete (ZeroGPU training), audit (read-only evaluation), train-pilot or train-runner (CPU)"
+        required: true
+        default: audit
+        type: choice
+        options: [deploy, audit, train-complete, train-pilot, train-runner, tune-chat, samples]
+      models:
+        description: "train-runner only: models to continue (space separated)"
+        required: false
+        default: "image asr tts vocoder 3d document"
+      fresh:
+        description: "train-runner only: delete old checkpoints first (use after data changes)"
+        required: false
+        default: "false"
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install CPU-only PyTorch and complete test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple "torch>=2.2"
+          python -m pip install "numpy>=1.24" "Pillow>=10" "fastapi>=0.110" "starlette>=0.46,<1.0" "cryptography>=42,<46" "httpx>=0.27" "uvicorn[standard]>=0.27" "pypdf>=5.0" "python-multipart>=0.0.9" "python-docx>=1.1" "lxml>=5.0,<6.2" "reportlab>=4.0" "gradio==5.49.1" "spaces==0.52.1" "huggingface-hub>=0.30,<1.0" "datasets>=3.0" pytest
+          python -m pip install -e . --no-deps
+          python -m pip check
+      - name: Verify CI uses CPU-only PyTorch
+        run: |
+          python - <<'PY'
+          import torch
+          print("PyTorch:", torch.__version__)
+          print("CUDA build:", torch.version.cuda)
+          print("CUDA available:", torch.cuda.is_available())
+          assert torch.version.cuda is None, "CPU CI unexpectedly installed a CUDA PyTorch build"
+          assert not torch.cuda.is_available(), "CPU CI unexpectedly reports CUDA"
+          PY
+      - name: Validate CPU workflow and Codespaces scripts
+        run: bash -n scripts/install_cpu_training_deps.sh scripts/codespaces_all.sh
+      - run: python -m pytest -q
+      - run: python ci/space_smoke.py
+      - run: python ci/run_model_family_audit.py --output /tmp/aethrion-model-family-readiness.json
+  deploy:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy')
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install --upgrade "huggingface-hub>=0.30,<1.0"
+      - name: Stage the complete Space project
+        run: |
+          rm -rf hf_space/aethrion && cp -R aethrion hf_space/aethrion
+          for d in configs docs tests data ci scripts; do rm -rf "hf_space/$d"; cp -R "$d" "hf_space/$d"; done
+          cp pyproject.toml hf_space/pyproject.toml
+          mkdir -p hf_space/models
+          cp models/manifest.example.json hf_space/models/manifest.example.json
+          cp models/manifest.json hf_space/models/manifest.json
+          rm -f hf_space/docs/OWNER_DATA_REVIEW_AUTHORIZATION_2026-11-17.md
+          cp README.md hf_space/docs/REPOSITORY_README.md
+      - run: python ci/verify_hf_deploy.py
+      - run: python ci/provision_space_training.py
+  train:
+    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.action == 'train-complete' || github.event.inputs.action == 'train-pilot')
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      AETHRION_SPACE_USERNAME: ${{ secrets.AETHRION_SPACE_USERNAME }}
+      AETHRION_SPACE_PASSWORD: ${{ secrets.AETHRION_SPACE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install --upgrade "huggingface-hub>=0.30,<1.0" gradio_client
+      - name: Complete training (never a release)
+        run: |
+          if [ "${{ github.event.inputs.action }}" = "train-complete" ]; then
+            python ci/trigger_space_training.py --until-complete --steps 200 --rounds 40
+          else
+            python ci/trigger_space_training.py --steps 25 --rounds 1
+          fi
+  train-runner:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'train-runner'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      AETHRION_BASE_AUDIT_HMAC_KEY: ${{ secrets.AETHRION_BASE_AUDIT_HMAC_KEY }}
+      MODELS: ${{ github.event.inputs.models }}
+      FRESH: ${{ github.event.inputs.fresh }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install CPU-only PyTorch and minimal training dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple "torch>=2.2"
+          python -m pip install "numpy>=1.24" "huggingface-hub>=0.30,<1.0"
+          python -m pip install -e . --no-deps
+          python -m pip check
+      - name: Verify this runner is CPU-only
+        run: |
+          python - <<'PY'
+          import torch
+          print("PyTorch:", torch.__version__)
+          print("CUDA build:", torch.version.cuda)
+          print("CUDA available:", torch.cuda.is_available())
+          assert torch.version.cuda is None, "CPU runner unexpectedly installed a CUDA PyTorch build"
+          assert not torch.cuda.is_available(), "GitHub-hosted CPU runner unexpectedly reports CUDA"
+          PY
+      - name: CPU training on the runner (resumable; never a release)
+        run: python -u ci/train_on_runner.py --steps 250 --fresh-on-stale --report runner-summary.json $([ "$FRESH" = "true" ] && echo --fresh) --models $MODELS
+      - name: Instruction-tune CHAT once BASE training is complete (never a release)
+        if: success() && contains(env.MODELS, 'chat')
+        run: |
+          if python -c "import json,sys; sys.exit(0 if json.load(open('runner-summary.json'))['chat']['complete'] else 1)"; then
+            python -u ci/instruction_tune_chat.py
+          else
+            echo "BASE not complete yet; re-run train-runner with models=chat to continue."
+          fi
+  tune-chat:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'tune-chat'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      AETHRION_BASE_AUDIT_HMAC_KEY: ${{ secrets.AETHRION_BASE_AUDIT_HMAC_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: bash scripts/install_cpu_training_deps.sh full
+      - name: CHAT instruction tuning from the verified BASE checkpoint (never a release)
+        run: python -u ci/instruction_tune_chat.py
+  audit:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'audit'
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: bash scripts/install_cpu_training_deps.sh full
+      - run: python ci/audit_and_evaluate.py --output aethrion-specialist-evaluation.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: aethrion-specialist-evaluation, path: aethrion-specialist-evaluation.json}
+  samples:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'samples'
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: bash scripts/install_cpu_training_deps.sh full
+      - run: python ci/generate_samples.py --out samples
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: aethrion-review-samples, path: samples}

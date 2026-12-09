@@ -1,0 +1,61 @@
+import hashlib
+import json
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from ci import release_models as rm  # noqa: E402
+
+
+def _fake_pull(tmp_dataset_sha):
+    def pull(model, out, api=None, environ=None):
+        out = Path(out); out.mkdir(parents=True, exist_ok=True)
+        (out / "checkpoint_last.pt").write_bytes(b"weights-" + model.encode())
+        sha = hashlib.sha256((out / "checkpoint_last.pt").read_bytes()).hexdigest()
+        (out / "checkpoint_last.pt.sha256").write_text(sha)
+        (out / "training_report.json").write_text(json.dumps({
+            "status": "training_complete_not_released", "model_id": model,
+            "dataset_sha256": tmp_dataset_sha, "checkpoint_sha256": sha}))
+        return ["checkpoint_last.pt", "checkpoint_last.pt.sha256", "training_report.json"]
+    return pull
+
+
+def _setup(tmp_path, monkeypatch, metrics):
+    from aethrion.specialist_data import validate_specialist_dataset
+    approval = validate_specialist_dataset(ROOT / "data/specialists/manifests/safety.json", require_training_approval=True)
+    monkeypatch.setattr("aethrion.artifact_sync.pull_model_artifacts", _fake_pull(approval["dataset_sha256"]))
+    monkeypatch.setattr("aethrion.specialist_eval.evaluate_specialist",
+                        lambda *a, **k: {"training_complete": True, "task_metrics": metrics, "test_loss": 1.0,
+                                         "untrained_baseline_test_loss": 3.0})
+    manifest = tmp_path / "manifest.json"
+    shutil.copyfile(ROOT / "models/manifest.json", manifest)
+    return manifest
+
+
+def test_release_requires_all_measured_benchmarks_and_thresholds(tmp_path, monkeypatch):
+    manifest = _setup(tmp_path, monkeypatch, {"false_negative_rate": 0.2, "calibration_ece": 0.05})
+    decisions = {"owner": "Owner", "models": {
+        "safety": {"karar": "yayin", "esikler": {"false_negative_rate": 0.1, "calibration_ece": 0.1}},
+        "code": {"karar": "yayin", "esikler": {}}, "asr": {"karar": "hayir"}}}
+    out = rm.release(decisions, api=None, stage=tmp_path / "stage", manifest_path=manifest)
+    assert out["safety"].startswith("NOT released") and "false_negative_rate" in out["safety"]
+    assert out["code"].startswith("NOT released: required benchmarks")
+    assert out["asr"] == "owner decision: not released"
+    assert json.loads(manifest.read_text())["models"]["safety"]["status"] == "not_trained"
+
+
+def test_released_model_passes_native_registry(tmp_path, monkeypatch):
+    manifest = _setup(tmp_path, monkeypatch, {"false_negative_rate": 0.05, "calibration_ece": 0.05})
+    decisions = {"owner": "Owner", "models": {
+        "safety": {"karar": "yayin", "esikler": {"false_negative_rate": 0.1, "calibration_ece": 0.1}}}}
+    stage = tmp_path / "stage"
+    assert rm.release(decisions, api=None, stage=stage, manifest_path=manifest) == {"safety": "released"}
+    (stage / "models").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(manifest, stage / "models/manifest.json")
+    tok = json.loads(manifest.read_text())["models"]["safety"]["tokenizer"]
+    (stage / tok).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / tok, stage / tok)
+    from aethrion.native_registry import NativeModelRegistry
+    assert NativeModelRegistry(stage, "models/manifest.json").status("safety") == "ready"

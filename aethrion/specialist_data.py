@@ -269,6 +269,39 @@ def _validate_modality_shapes(model_id: str, arrays: Any, sample_count: int) -> 
             raise SpecialistDataError("Safety reason labels must be binary multi-hot values.")
 
 
+
+def _reject_synthetic_jsonl_source(source_file: Path) -> None:
+    """Prevent explicitly non-production fixture records from entering model training."""
+    if source_file.suffix.casefold() != ".jsonl":
+        return
+    try:
+        with source_file.open("r", encoding="utf-8") as stream:
+            for line_number, line in enumerate(stream, 1):
+                if not line.strip():
+                    continue
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise SpecialistDataError(
+                        f"Training blocked: source JSONL contains invalid JSON on line {line_number}."
+                    ) from exc
+                if not isinstance(record, dict):
+                    raise SpecialistDataError(
+                        f"Training blocked: source JSONL line {line_number} must be an object."
+                    )
+                if (
+                    record.get("synthetic_fixture") is True
+                    or record.get("production_training_approved") is False
+                ):
+                    raise SpecialistDataError(
+                        "Training blocked: explicitly synthetic/non-production fixture records cannot be promoted."
+                    )
+    except (OSError, UnicodeError) as exc:
+        raise SpecialistDataError(
+            "Training blocked: source JSONL could not be read safely."
+        ) from exc
+
+
 def validate_specialist_dataset(
     manifest_path: str | Path,
     *,
@@ -325,9 +358,7 @@ def validate_specialist_dataset(
             or any(normalized_license.startswith(label + "_") for label in UNVERIFIED_LICENSE_LABELS)
             or any(marker in normalized_license for marker in ("PENDING", "UNVERIFIED", "TEST_FIXTURE", "TEST_ONLY"))
         ):
-            raise SpecialistDataError(
-                "Training blocked: specialist source license is unknown or pending, unverified or test-only."
-            )
+            raise SpecialistDataError("Training blocked: specialist source license is unknown or pending, unverified, or test-only.")
         if not source_uri_scheme:
             raise SpecialistDataError("Training blocked: specialist source_uri must be a documented provenance URI.")
         if require_training_approval:
@@ -384,6 +415,7 @@ def validate_specialist_dataset(
             raise SpecialistDataError("A reviewed source file is missing or empty.")
         if sha256_file(source_file) != digest.lower():
             raise SpecialistDataError("A reviewed source file SHA-256 mismatch.")
+        _reject_synthetic_jsonl_source(source_file)
         if require_training_approval and source.get("allow_training") is not True:
             raise SpecialistDataError("Training blocked: one or more source licenses are not approved.")
         if require_training_approval and source.get("privacy_reviewed") is not True:

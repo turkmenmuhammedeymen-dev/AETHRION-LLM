@@ -1,12 +1,16 @@
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+<<<<<<< HEAD
 from aethrion.train_family import (
     MODEL_IDS,
     FamilyTrainingError,
     _resolve_output_dir,
+    main,
     preflight_model,
     run_family,
 )
@@ -64,12 +68,56 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             self.assertEqual(report["blocked_count"], 11)
             self.assertFalse(report["training_started"])
 
+    def test_one_blocked_model_prevents_partial_family_training(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ready_plan = {
+                "model_id": "chat",
+                "ready": True,
+                "command": ["python", "-m", "aethrion.train"],
+                "checkpoint": "artifacts/checkpoint_last.pt",
+                "output_dir": "artifacts",
+            }
+            with (
+                patch("aethrion.train_family.preflight_model",
+                      side_effect=[ready_plan, FamilyTrainingError("code data not approved")]) as preflight,
+                patch("aethrion.train_family.subprocess.run") as run,
+            ):
+                report = run_family(tmp, selected=["chat", "code"], execute=True)
+            self.assertEqual(preflight.call_count, 2)
+            run.assert_not_called()
+            self.assertEqual(report["ready_count"], 1)
+            self.assertEqual(report["blocked_count"], 1)
+            self.assertTrue(report["execution_blocked_by_family_preflight"])
+            self.assertFalse(report["training_started"])
+            self.assertEqual(
+                report["models"][0]["status"],
+                "not_started_family_preflight_blocked",
+            )
+
     def test_unknown_or_duplicate_model_selection_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
                 run_family(tmp, selected=["chat", "chat"])
             with self.assertRaises(ValueError):
                 run_family(tmp, selected=["external-model"])
+
+    def test_explicit_empty_selection_is_rejected_instead_of_running_all_models(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("aethrion.train_family.subprocess.run") as run:
+                with self.assertRaisesRegex(FamilyTrainingError, "empty model selection"):
+                    run_family(tmp, selected=[], execute=True)
+            run.assert_not_called()
+
+    def test_malformed_selection_and_execution_options_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for selected in ("chat", [None], [1]):
+                with self.subTest(selected=selected):
+                    with self.assertRaises(FamilyTrainingError):
+                        run_family(tmp, selected=selected)
+            with self.assertRaisesRegex(FamilyTrainingError, "execute"):
+                run_family(tmp, execute=1)
+            with self.assertRaisesRegex(FamilyTrainingError, "python_executable"):
+                run_family(tmp, python_executable="")
 
     def test_output_directory_must_be_explicit_and_non_root(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -184,6 +232,56 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(FamilyTrainingError, "model_id"):
                 preflight_model(root, "code")
+
+    def test_execute_reports_trainer_failure_instead_of_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ready_plan = {
+                "model_id": "code",
+                "ready": True,
+                "command": ["python", "-m", "aethrion.specialist_train"],
+                "checkpoint": "artifacts/models/code/checkpoint_last.pt",
+                "output_dir": "artifacts/models/code",
+            }
+            failed_process = type("Completed", (), {"returncode": 1})()
+            with (
+                patch("aethrion.train_family.preflight_model", return_value=ready_plan),
+                patch("aethrion.train_family.subprocess.run", return_value=failed_process),
+            ):
+                report = run_family(tmp, selected=["code"], execute=True)
+            self.assertEqual(report["models"][0]["status"], "training_failed_not_released")
+            self.assertEqual(report["execution_failed_count"], 1)
+            self.assertTrue(report["training_started"])
+            self.assertEqual(report["released_count"], 0)
+
+    def test_cli_returns_nonzero_when_trainer_execution_failed(self):
+        report = {"blocked_count": 0, "execution_failed_count": 1}
+        with (
+            patch("sys.argv", ["train_family", "--execute", "--models", "code"]),
+            patch("aethrion.train_family.run_family", return_value=report),
+            redirect_stdout(StringIO()),
+        ):
+            self.assertEqual(main(), 1)
+
+
+    def test_cli_fails_when_trainer_exits_without_verified_report(self):
+        from aethrion import train_family
+        failed = {
+            "blocked_count": 0,
+            "execute_requested": True,
+            "models": [{"model_id": "code", "status": "trainer_exited_without_verified_report"}],
+        }
+        with patch("aethrion.train_family.run_family", return_value=failed), patch(
+            "sys.argv", ["train_family", "--execute", "--models", "code"]
+        ):
+            self.assertEqual(train_family.main(), 1)
+
+    def test_cli_keeps_preflight_block_as_distinct_exit_code(self):
+        from aethrion import train_family
+        blocked = {"blocked_count": 1, "execute_requested": True, "models": []}
+        with patch("aethrion.train_family.run_family", return_value=blocked), patch(
+            "sys.argv", ["train_family", "--execute", "--models", "code"]
+        ):
+            self.assertEqual(train_family.main(), 2)
 
 
     def test_execute_writes_durable_session_snapshot_and_event_journal(self):

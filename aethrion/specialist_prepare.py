@@ -214,6 +214,20 @@ def prepare_text_dataset(
         raise PreparationError("License, permitted_use and evidence_uri must be documented; approvals stay false.")
     if max_length < 2 or vocab_size < 256 or reason_classes < 1 or layout_vocab_size < 1 or tag_classes < 1:
         raise PreparationError("Invalid tokenizer or sequence dimensions.")
+    # Prepared datasets are provenance-bearing artifacts. Check collisions
+    # before reading input or training/loading tokenizers so a rerun is cheap
+    # and cannot perform unnecessary work against an existing output.
+    manifests_root = Path(output_root).expanduser().resolve() / "manifests"
+    destination = manifests_root / model_id
+    manifest_path = manifests_root / f"{model_id}.json"
+    if manifests_root.is_symlink() or destination.exists() or destination.is_symlink():
+        raise PreparationError(
+            f"Refusing to overwrite existing preparation output: {destination}"
+        )
+    if manifest_path.exists() or manifest_path.is_symlink():
+        raise PreparationError(
+            f"Refusing to overwrite existing preparation manifest: {manifest_path}"
+        )
     if model_id == "chat" and tokenizer_source_path is None:
         raise PreparationError("CHAT instruction preparation requires the exact existing BASE tokenizer via tokenizer_source_path.")
     if model_id != "chat" and tokenizer_source_path is not None:
@@ -253,8 +267,10 @@ def prepare_text_dataset(
             counts = np.bincount(labels[arrays["split"] == split], minlength=3)
             if np.any(counts < 25):
                 raise PreparationError(f"SAFE {split} requires at least 25 samples per ALLOW/REVIEW/BLOCK class.")
-    destination = Path(output_root).resolve() / "manifests" / model_id
-    destination.mkdir(parents=True, exist_ok=True)
+    manifests_root = Path(output_root).expanduser().resolve() / "manifests"
+    destination = manifests_root / model_id
+    manifest_path = manifests_root / f"{model_id}.json"
+    destination.mkdir(parents=True, exist_ok=False)
     source_copy = destination / "source.jsonl"
     shutil.copyfile(source, source_copy)
     dataset_path = destination / "dataset.npz"
@@ -264,7 +280,6 @@ def prepare_text_dataset(
         shutil.copyfile(tokenizer_source, tokenizer_path)
     else:
         tokenizer.save(tokenizer_path)
-    manifest_path = destination.parent / f"{model_id}.json"
     source_record = {
         "source_id": f"{model_id}-input-jsonl",
         "source_uri": source_uri,
