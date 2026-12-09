@@ -9,14 +9,14 @@ from pathlib import Path
 os.environ["AETHRION_BASE_AUDIT_HMAC_KEY"] = "unit-test-only-key-not-for-production-0001"
 
 from aethrion.prepare_data import (
+    _verify_report_signature,
+    _write_report_signature,
     build_corpus,
-    load_sources_manifest,
     load_domain_review,
+    load_sources_manifest,
     normalize_text,
     require_training_enabled,
     validate_training_approval,
-    _write_report_signature,
-    _verify_report_signature,
 )
 
 
@@ -340,9 +340,11 @@ class CorpusPreparationTests(unittest.TestCase):
             manifest = root / "sources.json"
             manifest.write_text(json.dumps({"sources": [
                 {"source_id": "same-id", "path": "one.txt", "license": "Unit test",
-                 "permitted_uses": "training", "allow_training": True},
+                 "permitted_uses": "training permitted for unit-test fixture only",
+                 "allow_training": True},
                 {"source_id": "same-id", "path": "two.txt", "license": "Unit test",
-                 "permitted_uses": "training", "allow_training": True},
+                 "permitted_uses": "training permitted for unit-test fixture only",
+                 "allow_training": True},
             ]}), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Duplicate source_id"):
                 load_sources_manifest(manifest, root)
@@ -355,7 +357,8 @@ class CorpusPreparationTests(unittest.TestCase):
                 manifest = root / "sources.json"
                 manifest.write_text(json.dumps({"sources": [{
                     "source_id": source_id, "path": path, "license": "Unit test",
-                    "permitted_uses": "training", "allow_training": True,
+                    "permitted_uses": "training permitted for unit-test fixture only",
+                    "allow_training": True,
                 }]}), encoding="utf-8")
                 with self.subTest(source_id=source_id, path=path):
                     with self.assertRaises(ValueError):
@@ -392,7 +395,7 @@ class CorpusPreparationTests(unittest.TestCase):
             "source_id": "mixed-test",
             "path": "mixed.jsonl",
             "license": "dataset-label",
-            "permitted_uses": "training review required",
+            "permitted_uses": "training permitted for unit-test fixture only",
             "allow_training": True,
         }]}), encoding="utf-8")
         return source, manifest
@@ -624,22 +627,26 @@ class CorpusPreparationTests(unittest.TestCase):
             "Not authorized to train machine-learning models",
             "Model development is prohibited",
             "Without permission for training",
+            "AI model training",
+            "Training permission pending human review",
+            "Training is permitted only after approval",
+            "Training isn't authorized",
+            "Training is permitted if the license holder approves",
             "Testing only",
         ):
-            with self.subTest(permitted_uses=permitted_uses):
-                with tempfile.TemporaryDirectory() as folder:
-                    root = Path(folder)
-                    (root / "source.txt").write_text("Owner-authored test source.", encoding="utf-8")
-                    manifest = root / "sources.json"
-                    manifest.write_text(json.dumps({"sources": [{
-                        "source_id": "owner-source",
-                        "path": "source.txt",
-                        "license": "AETHRION owner-authored",
-                        "permitted_uses": permitted_uses,
-                        "allow_training": True,
-                    }]}), encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, "must explicitly include training"):
-                        load_sources_manifest(manifest, root, require_training_approval=True)
+            with self.subTest(permitted_uses=permitted_uses), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / "source.txt").write_text("Owner-authored test source.", encoding="utf-8")
+                manifest = root / "sources.json"
+                manifest.write_text(json.dumps({"sources": [{
+                    "source_id": "owner-source",
+                    "path": "source.txt",
+                    "license": "AETHRION owner-authored",
+                    "permitted_uses": permitted_uses,
+                    "allow_training": True,
+                }]}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "must explicitly include training"):
+                    load_sources_manifest(manifest, root, require_training_approval=True)
 
     def test_domain_review_rejects_disguised_unknown_license_and_rights_holder(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -652,9 +659,30 @@ class CorpusPreparationTests(unittest.TestCase):
                 writer.writeheader()
                 writer.writerow({
                     "domain": "example.org",
-                    "license_name": "UNKNOWN - pending",
+                    "license_name": "License status: CC BY pending review",
                     "license_evidence_url": "https://example.org/license",
-                    "rights_holder": "UNKNOWN - not checked",
+                    "rights_holder": "Rights holder: UNKNOWN - not checked",
+                    "ai_training_permission": "YES",
+                    "attribution_required": "NO",
+                    "review_status": "APPROVED",
+                })
+            result = load_domain_review(review)
+            self.assertFalse(result["example.org"]["approved"])
+
+    def test_domain_review_rejects_malformed_evidence_url(self):
+        with tempfile.TemporaryDirectory() as folder:
+            review = Path(folder) / "review.csv"
+            with review.open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=[
+                    "domain", "license_name", "license_evidence_url", "rights_holder",
+                    "ai_training_permission", "attribution_required", "review_status",
+                ])
+                writer.writeheader()
+                writer.writerow({
+                    "domain": "example.org",
+                    "license_name": "CC0-1.0",
+                    "license_evidence_url": "https://user:pass@example.org/license",
+                    "rights_holder": "AETHRION owner",
                     "ai_training_permission": "YES",
                     "attribution_required": "NO",
                     "review_status": "APPROVED",
@@ -674,7 +702,7 @@ class CorpusPreparationTests(unittest.TestCase):
                 writer.writerow({
                     "domain": "example.org",
                     "license_name": "CC0-1.0",
-                    "license_evidence_url": "https://user:pass@example.org/license",
+                    "license_evidence_url": "https://unit-test-user@example.org/license",
                     "rights_holder": "AETHRION owner",
                     "ai_training_permission": "YES",
                     "attribution_required": "NO",

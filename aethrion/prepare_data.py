@@ -8,9 +8,9 @@ import hmac
 import json
 import os
 import random
+import re
 import stat
 import tempfile
-import re
 import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 from aethrion.data_governance import GovernanceError, validate_governance_record
 
 EMAIL_RE = re.compile(r"(?i)\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b")
-UNVERIFIED_LICENSE_LABELS = frozenset({"UNKNOWN", "PENDING", "PENDING_HUMAN_REVIEW", "UNVERIFIED", "TBD"})
+UNVERIFIED_LICENSE_LABELS = frozenset({"UNKNOWN", "PENDING", "UNVERIFIED", "TBD"})
 
 
 def _normalized_review_label(value: str) -> str:
@@ -28,10 +28,7 @@ def _normalized_review_label(value: str) -> str:
 
 def _label_is_unverified(value: str) -> bool:
     normalized = _normalized_review_label(value)
-    return (
-        normalized in UNVERIFIED_LICENSE_LABELS
-        or any(normalized.startswith(label + "_") for label in UNVERIFIED_LICENSE_LABELS)
-    )
+    return bool(UNVERIFIED_LICENSE_LABELS.intersection(normalized.split("_")))
 
 
 def _license_is_verified(value: str) -> bool:
@@ -40,24 +37,40 @@ def _license_is_verified(value: str) -> bool:
 
 def _training_use_is_explicitly_allowed(value: str) -> bool:
     normalized = " ".join(value.casefold().split())
-    explicitly_permitted = bool(re.search(
-        r"\b(training|train|machine learning|machine-learning|model development)\b",
-        normalized,
-    ))
+    training_scope = (
+        r"(?:ai\s+)?(?:machine[- ]learning\s+)?(?:model\s+)?"
+        r"(?:training|train|machine[- ]learning|model development)"
+    )
+    permission = (
+        r"(?:permit(?:s|ted)|allow(?:s|ed)|authori[sz](?:e|es|ed)|"
+        r"approv(?:e|es|ed)|grant(?:s|ed)|licen[cs](?:e|s|ed)|consent(?:s|ed))"
+    )
+    explicitly_permitted = bool(
+        re.search(rf"\b{training_scope}\b.{{0,48}}\b{permission}\b", normalized)
+        or re.search(rf"\b{permission}\b.{{0,48}}\b{training_scope}\b", normalized)
+    )
     explicitly_denied = (
         re.search(
-            r"\b(?:not|no|never|prohibited|forbidden|disallow(?:ed)?|excluded|without)\b"
-            r".{0,48}\b(?:training|train|machine learning|machine-learning|model development)\b",
+            r"\b(?:not|no|never|cannot|can't|doesn't|don't|isn't|aren't|wasn't|weren't|won't|"
+            r"prohibited|forbidden|disallow(?:ed)?|excluded|without|restricted|denied|refused)\b"
+            rf".{{0,64}}\b{training_scope}\b",
             normalized,
         )
         or re.search(
-            r"\b(?:training|train|machine learning|machine-learning|model development)\b"
-            r".{0,48}\b(?:not allowed|not permitted|not authorized|unauthorized|prohibited|forbidden|disallowed|excluded)\b",
+            rf"\b{training_scope}\b.{{0,64}}\b(?:not|never|doesn't|don't|isn't|aren't|wasn't|"
+            r"weren't|won't|cannot|can't|prohibited|forbidden|disallowed|"
+            r"unauthorized|unpermitted|excluded|restricted|denied|refused)\b",
             normalized,
         )
         or re.search(r"\b(?:evaluation|testing|unit tests)\s+only\b", normalized)
     )
-    return explicitly_permitted and not explicitly_denied
+    ambiguous = re.search(
+        r"\b(?:pending|subject\s+to|conditional(?:ly)?|if|unless|until|requires?|requiring|"
+        r"required|needs?|needed|must|contingent|upon|before|after)\b|"
+        r"\bonly\s+(?:if|when|with|after|upon)\b",
+        normalized,
+    )
+    return explicitly_permitted and not explicitly_denied and not ambiguous
 
 
 REVIEW_COLUMNS = {
