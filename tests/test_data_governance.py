@@ -70,8 +70,14 @@ class DatasetGovernanceTests(unittest.TestCase):
         validate_governance_record(record, model_id="asr")
 
     def test_every_model_requires_separate_safety_review(self):
-        for model_id in ("base", "chat", "code", "vision", "image", "asr", "tts", "vocoder", "3d", "research", "document", "safety"):
+        model_ids = (
+            "base", "chat", "code", "vision", "image", "asr",
+            "tts", "vocoder", "3d", "research", "document", "safety",
+        )
+        for model_id in model_ids:
             record = approved_record(model_id)
+            if model_id in {"asr", "tts", "vocoder"}:
+                record["speaker_consent_reviewed"] = True
             record["safety_reviewed"] = False
             with self.subTest(model_id=model_id):
                 with self.assertRaisesRegex(GovernanceError, "every model dataset"):
