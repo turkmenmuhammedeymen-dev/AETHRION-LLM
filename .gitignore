@@ -5,6 +5,7 @@ venv/
 .env
 data/raw/*
 data/processed/*
+data/synthetic_fixtures/
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 artifacts/*.pt
@@ -16,3 +17,9 @@ artifacts/tokenizer.json
 .coverage
 !data/processed/corpus_manifest.json
 *.egg-info/
+data/intake/
+artifacts/models/
+.stale/
+artifacts/
+release_stage/
+codespaces-run-*/

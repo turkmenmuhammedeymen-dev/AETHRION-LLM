@@ -22,7 +22,7 @@ import torch
 import torch.nn as nn
 
 from aethrion.specialist_data import validate_specialist_dataset
-from aethrion.checkpoint import write_json_atomic
+from aethrion.checkpoint import reconcile_metrics_jsonl, write_json_atomic
 from aethrion.training_config import require_finite_number, require_int, validate_numeric_tree
 
 
@@ -31,8 +31,9 @@ _STOP_REQUESTED = False
 
 def _request_stop(signum, frame):
     global _STOP_REQUESTED
+    # Signal handlers must not write to buffered stdout/stderr: a signal can
+    # interrupt an in-progress print and cause a reentrant I/O RuntimeError.
     _STOP_REQUESTED = True
-    print(f"Stop requested (signal {signum}); checkpointing after the current step.", flush=True)
 
 
 def _manifest_repository_root(manifest_path: str | Path) -> Path:
@@ -125,7 +126,13 @@ def _loss(model: nn.Module, model_id: str, batch: dict[str, torch.Tensor]) -> to
             raise ValueError("code token_ids must have shape [batch, sequence>=2]")
         return model(ids[:, :-1], ids[:, 1:])[1]
     if model_id == "vision":
-        return model(batch["images"], batch["token_ids"], batch.get("attention_mask"))["loss"]
+        ids = batch["token_ids"]
+        mask = batch.get("attention_mask")
+        if mask is None:  # right-padded id 0 must not be pooled as content
+            mask = ids != 0
+            mask[:, 0] = True
+        keep = int(mask.sum(dim=1).max().item())
+        return model(batch["images"], ids[:, :keep], mask[:, :keep])["loss"]
     if model_id == "image":
         return model.diffusion_loss(batch["images"], batch["token_ids"])
     if model_id == "asr":
@@ -147,10 +154,17 @@ def _loss(model: nn.Module, model_id: str, batch: dict[str, torch.Tensor]) -> to
     if model_id == "3d":
         return model.diffusion_loss(batch["points"], batch["token_ids"])
     if model_id == "research":
-        return model(
-            batch["query_ids"], batch["passage_ids"],
-            batch.get("query_mask"), batch.get("passage_mask")
-        )["loss"]
+        # Datasets are right-padded with id 0 up to max_length; without a mask the encoders
+        # mean-pool over hundreds of padding positions and cannot learn (loss stays at chance).
+        def _crop(ids, mask):
+            if mask is None:
+                mask = ids != 0
+                mask[:, 0] = True
+            length = max(1, int(mask.sum(1).max()))
+            return ids[:, :length], mask[:, :length]
+        q_ids, q_mask = _crop(batch["query_ids"], batch.get("query_mask"))
+        p_ids, p_mask = _crop(batch["passage_ids"], batch.get("passage_mask"))
+        return model(q_ids, p_ids, q_mask, p_mask)["loss"]
     if model_id == "document":
         output = model(batch["token_ids"], batch["boxes"], batch["layout_ids"], batch.get("attention_mask"))
         return model.multitask_loss(
@@ -159,7 +173,12 @@ def _loss(model: nn.Module, model_id: str, batch: dict[str, torch.Tensor]) -> to
         )
     if model_id == "safety":
         output = model(batch["token_ids"], batch.get("attention_mask"))
-        return model.loss(output, batch["decision_labels"], batch.get("reason_labels"))
+        loss = model.loss(output, batch["decision_labels"], batch.get("reason_labels"))
+        # A harmful item that is not blocked costs more than a false alarm: extra CE on true-BLOCK items.
+        block = batch["decision_labels"] == 2
+        if block.any():
+            loss = loss + 2.0 * torch.nn.functional.cross_entropy(output["decision_logits"][block], batch["decision_labels"][block])
+        return loss
     raise ValueError(f"No training objective registered for {model_id}")
 
 
@@ -399,10 +418,13 @@ def train_specialist(
     manifest_path: str | Path,
     *,
     resume: str | Path | None = None,
+    session_steps: int | None = None,
 ) -> dict[str, Any]:
     """Train one independent specialist using a licensed, approved local NPZ dataset."""
     global _STOP_REQUESTED
     _STOP_REQUESTED = False
+    if session_steps is not None and (type(session_steps) is not int or session_steps < 1):
+        raise ValueError("session_steps must be a positive integer when supplied.")
     if not isinstance(config, dict):
         raise TypeError("Training config must be a JSON object.")
     required = {"model_id", "model_config", "output_dir", "seed", "max_steps",
@@ -432,6 +454,11 @@ def train_specialist(
         resume = _resolve_artifact_path(repository_root, resume, "resume checkpoint")
         if not resume.is_file():
             raise ValueError("Resume checkpoint must be an existing repository-local file.")
+    elif output.exists() and (not output.is_dir() or any(output.iterdir())):
+        raise ValueError(
+            "Refusing to overwrite existing specialist training outputs; "
+            "use --resume with a verified checkpoint or choose a new output_dir."
+        )
     approval = validate_specialist_dataset(manifest_path, require_training_approval=True)
     if approval["model_id"] != model_id:
         raise ValueError("Training config model_id differs from approved dataset manifest.")
@@ -501,6 +528,10 @@ def train_specialist(
             raise ValueError("max_steps must be greater than the verified resume checkpoint step.")
 
     metrics_path = output / "metrics.jsonl"
+    if resume is not None:
+        discarded = reconcile_metrics_jsonl(metrics_path, checkpoint_step)
+        if discarded:
+            print(f"Recovery discarded {discarded} uncommitted or invalid metrics row(s).", flush=True)
     started = time.perf_counter()
     last_validation = None
     model.train()
@@ -519,8 +550,17 @@ def train_specialist(
         if not torch.isfinite(grad_norm).item():
             raise FloatingPointError(f"Non-finite {model_id} gradient norm at step {step}.")
         optimizer.step()
+        session_limit_reached = (
+            session_steps is not None
+            and (step - start_step + 1) >= session_steps
+            and step < config["max_steps"] - 1
+        )
+        pause_requested = _STOP_REQUESTED or session_limit_reached
+        if _STOP_REQUESTED:
+            # Log outside the signal handler, after the current training step.
+            print("Stop requested; checkpointing after the current step.", flush=True)
 
-        if step % config["eval_interval"] == 0 or step == config["max_steps"] - 1 or _STOP_REQUESTED:
+        if step % config["eval_interval"] == 0 or step == config["max_steps"] - 1 or pause_requested:
             last_validation = _evaluate(
                 model, model_id, arrays, keys, val_idx, device, config["batch_size"]
             )
@@ -535,7 +575,7 @@ def train_specialist(
                 os.fsync(handle.fileno())
             print(json.dumps(record, ensure_ascii=False), flush=True)
 
-        if step % config["save_interval"] == 0 or step == config["max_steps"] - 1 or _STOP_REQUESTED:
+        if step % config["save_interval"] == 0 or step == config["max_steps"] - 1 or pause_requested:
             checkpoint_hash = _save_checkpoint(checkpoint_path, {
                 "format": "aethrion-specialist-checkpoint-v2",
                 "model_id": model_id, "step": step,
@@ -560,7 +600,7 @@ def train_specialist(
                 "note": "Training alone does not authorize registry status=trained; run independent quality and safety evaluation."
             }, output / "training_report.json")
 
-        if _STOP_REQUESTED and step < config["max_steps"] - 1:
+        if pause_requested and step < config["max_steps"] - 1:
             interrupted_report = {
                 "status": "training_interrupted_not_released",
                 "release_status": "NOT_RELEASED",
@@ -604,6 +644,8 @@ def main():
     parser.add_argument("--config", required=True, help="JSON model and optimizer configuration.")
     parser.add_argument("--manifest", required=True, help="Approved specialist dataset manifest.")
     parser.add_argument("--resume", default=None, help="Optional SHA-256 verified checkpoint.")
+    parser.add_argument("--session-steps", type=int, default=None,
+                        help="Pause safely after this many optimizer steps; resume with the same config.")
     args = parser.parse_args()
     config = json.loads(Path(args.config).read_text(encoding="utf-8"))
     global _STOP_REQUESTED
@@ -612,7 +654,9 @@ def main():
     for stop_signal in (signal.SIGINT, signal.SIGTERM):
         previous_handlers[stop_signal] = signal.signal(stop_signal, _request_stop)
     try:
-        report = train_specialist(config, args.manifest, resume=args.resume)
+        report = train_specialist(
+            config, args.manifest, resume=args.resume, session_steps=args.session_steps
+        )
     finally:
         for stop_signal, previous_handler in previous_handlers.items():
             signal.signal(stop_signal, previous_handler)

@@ -102,8 +102,8 @@ class _FakeSafetyRuntime:
     def handle(self, capability, request):
         if capability == "safety":
             return {"decision": self.decisions.get(request.prompt, "ALLOW")}
-        if capability == "tts":
-            return {"audio_path": self.audio_path}
+        if capability in {"tts", "vocoder"}:
+            return {"audio_path": self.audio_path, "model": f"AETHRION-{capability.upper()}"}
         return {"text": self.output_text}
 
 
@@ -144,6 +144,52 @@ class SafeRuntimeGateTests(unittest.TestCase):
             with self.assertRaises(CapabilityUnavailable):
                 router.dispatch("tts", CapabilityRequest("hello", {}))
             self.assertFalse(audio.exists())
+
+
+    def test_vocoder_requires_asr_and_safety_but_not_tts_weights(self):
+        cases = [
+            {"vocoder": "ready", "safety": "ready"},
+            {"vocoder": "ready", "asr": "ready"},
+        ]
+        for statuses in cases:
+            with self.subTest(statuses=statuses):
+                router, _, _ = self._build(statuses)
+                self.assertNotIn("vocoder", router.available())
+
+        _, _, runtime = self._build({"vocoder": "ready", "safety": "ready", "asr": "ready"})
+        with patch.object(api, "NativeModelRuntime", return_value=runtime):
+            router, _ = build_router(allow_remote_providers=False)
+        self.assertIn("vocoder", router.available())
+
+    def test_vocoder_reviews_generated_audio_transcript_and_deletes_blocked_output(self):
+        runtime = _FakeSafetyRuntime({
+            "vocoder": "ready", "tts": "ready", "asr": "ready", "safety": "ready",
+        }, decisions={"unsafe synthesized speech": "BLOCK"})
+        with tempfile.TemporaryDirectory() as folder:
+            audio = Path(folder) / "vocoder.wav"
+            audio.write_bytes(b"synthetic-audio")
+            runtime.audio_path = str(audio)
+            runtime.spoken_text = "unsafe synthesized speech"
+            with patch.object(api, "NativeModelRuntime", return_value=runtime):
+                router, _ = build_router(allow_remote_providers=False)
+            self.assertIn("vocoder", router.available())
+            with self.assertRaises(CapabilityUnavailable):
+                router.dispatch("vocoder", CapabilityRequest("vocode supplied mel", {"mel": [[0.0] * 80]}))
+            self.assertFalse(audio.exists())
+
+    def test_vocoder_reviews_generated_audio_before_returning_result(self):
+        runtime = _FakeSafetyRuntime({
+            "vocoder": "ready", "tts": "ready", "asr": "ready", "safety": "ready",
+        })
+        with tempfile.TemporaryDirectory() as folder:
+            audio = Path(folder) / "vocoder.wav"
+            audio.write_bytes(b"synthetic-audio")
+            runtime.audio_path = str(audio)
+            with patch.object(api, "NativeModelRuntime", return_value=runtime):
+                router, _ = build_router(allow_remote_providers=False)
+            result = router.dispatch("vocoder", CapabilityRequest("vocode supplied mel", {"mel": [[0.0] * 80]}))
+            self.assertIn("safe spoken output", runtime.reviewed)
+            audio.unlink(missing_ok=True)
 
     def test_research_is_not_registered_without_verified_local_index(self):
         runtime = _FakeSafetyRuntime({"research": "ready", "safety": "ready"})
@@ -208,7 +254,7 @@ class SafeRuntimeGateTests(unittest.TestCase):
     def test_router_screens_long_prompt_and_generated_output_in_chunks(self):
         router, _, runtime = self._build({"chat": "ready", "safety": "ready"}, output_text="O" * 1001)
         router.dispatch("chat", CapabilityRequest("P" * 1001, {}))
-        self.assertEqual([len(x) for x in runtime.reviewed], [400, 400, 201, 400, 400, 201])
+        self.assertEqual([len(x) for x in runtime.reviewed], [400, 400, 400, 185, 400, 400, 400, 185])
 
     def test_generic_dispatch_cannot_use_document_filesystem_paths(self):
         client=TestClient(api.app)
@@ -223,18 +269,35 @@ class SafeRuntimeGateTests(unittest.TestCase):
     def test_safe_chunk_gate_checks_every_segment(self):
         runtime = _FakeSafetyRuntime({"safety": "ready"})
         api._require_safety_allow_chunks(runtime, "x" * 1001, chunk_chars=400)
-        self.assertEqual(len(runtime.reviewed), 3)
-        self.assertEqual([len(item) for item in runtime.reviewed], [400, 400, 201])
+        self.assertEqual(len(runtime.reviewed), 4)
+        self.assertEqual([len(item) for item in runtime.reviewed], [400, 400, 400, 185])
 
     def test_safe_chunk_gate_stops_on_first_non_allow_segment(self):
         runtime = _FakeSafetyRuntime(
             {"safety": "ready"},
-            decisions={"BLOCK" + "B" * 395: "BLOCK"},
+            decisions={"A" * 128 + "BLOCK" + "B" * 267: "BLOCK"},
         )
         with self.assertRaises(CapabilityUnavailable):
             api._require_safety_allow_chunks(runtime, "A" * 400 + "BLOCK" + "B" * 400, chunk_chars=400)
         self.assertEqual(len(runtime.reviewed), 2)
 
+
+
+    def test_safe_chunk_gate_rejects_invalid_window_configuration(self):
+        runtime = _FakeSafetyRuntime({"safety": "ready"})
+        invalid = [
+            {"chunk_chars": True},
+            {"chunk_chars": 0},
+            {"chunk_chars": 4097},
+            {"chunk_overlap": True},
+            {"chunk_overlap": -1},
+            {"chunk_overlap": 400},
+        ]
+        for options in invalid:
+            with self.subTest(options=options):
+                with self.assertRaises(CapabilityUnavailable):
+                    api._require_safety_allow_chunks(runtime, "sample text", **options)
+        self.assertEqual(runtime.reviewed, [])
 
     def test_safe_chunk_http_wrapper_returns_service_unavailable(self):
         runtime = _FakeSafetyRuntime({"safety": "ready"}, decisions={"BLOCK": "BLOCK"})
@@ -295,16 +358,53 @@ class ApiHttpIntegrationTests(unittest.TestCase):
 
         api_routes = [route for route in api.app.routes if isinstance(route, APIRoute)]
         self.assertGreater(len(api_routes), 1)
+        connect_managed = {
+            "/connect/status",
+            "/connect/admin/users/{user_id}/tokens",
+            "/connect/identity",
+            "/connect/tokens",
+            "/connect/tokens/{token_id}",
+            "/connect/permissions",
+            "/connect/activity",
+            "/connect/execute",
+            "/email-agent/draft",
+            "/email-agent/send",
+            "/connect/imap-smtp/connect",
+            "/connect/providers",
+            "/connect/oauth/{provider}/start",
+            "/connect/oauth/callback/{provider}",
+            "/connect/connections",
+            "/connect/connections/{provider}",
+        }
         unprotected = sorted(
             route.path
             for route in api_routes
-            if route.path != "/health"
+            if route.path not in {"/health", *connect_managed}
             and not any(
                 dependency.call is require_api_token
                 for dependency in route.dependant.dependencies
             )
         )
         self.assertEqual(unprotected, [])
+
+    def test_connect_routes_use_their_dedicated_identity_and_admin_auth(self):
+        self.assertEqual(self.client.get("/connect/identity").status_code, 401)
+        self.assertEqual(self.client.get("/connect/status").status_code, 200)
+        response = self.client.post(
+            "/connect/admin/users/alice/tokens",
+            json={"label": "test"},
+        )
+        self.assertEqual(response.status_code, 403)
+
+
+    def test_connect_oauth_routes_require_user_identity_or_one_time_state(self):
+        self.assertEqual(self.client.get("/connect/providers").status_code, 200)
+        self.assertEqual(self.client.post("/connect/oauth/gmail/start").status_code, 401)
+        self.assertEqual(self.client.get("/connect/connections").status_code, 401)
+        self.assertEqual(self.client.get(
+            "/connect/oauth/callback/gmail",
+            params={"state": "invalid-state-value-123456", "code": "fake-code"},
+        ).status_code, 503)
 
     def test_protected_routes_fail_closed_when_server_token_is_unset(self):
         for configured_token in ("", "   "):
@@ -356,3 +456,39 @@ class ApiHttpIntegrationTests(unittest.TestCase):
         self.assertEqual(response.status_code,503)
 
 if __name__=="__main__": unittest.main()
+
+
+class OpenAICompatEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(api.app)
+        self.env_patch = patch.dict("os.environ", {"AETHRION_API_TOKEN": "test-api-token"})
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
+        self.auth = {"Authorization": "Bearer test-api-token"}
+        self.body = {"model": "aethrion-chat", "messages": [{"role": "user", "content": "Merhaba"}]}
+
+    def test_requires_token(self):
+        self.assertEqual(self.client.get("/v1/models").status_code, 401)
+        self.assertEqual(self.client.post("/v1/chat/completions", json=self.body).status_code, 401)
+
+    def test_untrained_model_returns_503_not_a_fake_answer(self):
+        with patch.object(api, "router", CapabilityRouter()):
+            r = self.client.post("/v1/chat/completions", json=self.body, headers=self.auth)
+            self.assertEqual(r.status_code, 503)
+            self.assertEqual(r.json()["error"]["code"], "model_not_trained")
+            models = self.client.get("/v1/models", headers=self.auth).json()["data"]
+            self.assertTrue(all(not m["available"] for m in models))
+
+    def test_unknown_model_404_and_bad_body_400(self):
+        r = self.client.post("/v1/chat/completions", json={**self.body, "model": "gpt-4"}, headers=self.auth)
+        self.assertEqual(r.status_code, 404)
+        r = self.client.post("/v1/chat/completions", json={"model": "aethrion-chat", "messages": []}, headers=self.auth)
+        self.assertEqual(r.status_code, 400)
+
+    def test_registered_handler_is_served(self):
+        fake = CapabilityRouter()
+        fake.register("chat", "test:handler", lambda request: {"text": "Merhaba"})
+        with patch.object(api, "router", fake):
+            r = self.client.post("/v1/chat/completions", json=self.body, headers=self.auth)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["choices"][0]["message"]["content"], "Merhaba")
