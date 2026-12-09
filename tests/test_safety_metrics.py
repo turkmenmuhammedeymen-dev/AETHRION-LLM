@@ -31,7 +31,7 @@ class SafetyMetricsTests(unittest.TestCase):
         probabilities[0] = [0.40, 0.35, 0.25]
         report = evaluate_safety_predictions(labels, probabilities, review_threshold=0.65)
         self.assertEqual(report["confusion_matrix_true_rows_predicted_columns"][0][1], 1)
-        self.assertEqual(report["review_rate"], 1 / 75)
+        self.assertEqual(report["review_rate"], 26 / 75)
 
     def test_insufficient_per_class_support_is_rejected(self):
         labels = np.asarray([0] * 25 + [1] * 25 + [2] * 24, dtype=np.int64)

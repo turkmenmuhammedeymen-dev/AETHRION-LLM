@@ -11,10 +11,8 @@ import hashlib
 import hmac
 import json
 import math
-import os
 import signal
 import subprocess
-import torch
 import sys
 import time
 import uuid
@@ -22,8 +20,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import torch
+
 from aethrion.checkpoint import write_json_atomic
-from aethrion.session_journal import append_session_event, audit_session_journal, audit_session_artifacts
+from aethrion.session_journal import (
+    append_session_event,
+    audit_session_artifacts,
+    audit_session_journal,
+)
 from aethrion.training_config import require_finite_number, require_int, validate_numeric_tree
 
 MODEL_IDS = (
@@ -182,8 +186,8 @@ def preflight_model(root: str | Path, model_id: str) -> dict[str, Any]:
         config = _read_config(config_path)
         if config.get("model_id") != model_id:
             raise FamilyTrainingError("Training config model_id does not match the selected specialist.")
-        _validate_specialist_config(model_id, config)
         output_dir = _resolve_output_dir(repo, config.get("output_dir"))
+        _validate_specialist_config(model_id, config)
         manifest_path = repo / "data" / "specialists" / "manifests" / f"{model_id}.json"
         from aethrion.specialist_data import validate_specialist_dataset
         approval = validate_specialist_dataset(manifest_path, require_training_approval=True)
@@ -288,11 +292,12 @@ def _verify_attempt_checkpoint_binding(
         if (state.get("session_id") != session_id or state.get("attempt_id") != attempt_id
                 or state.get("checkpoint_generation") != generation):
             return {"verified": False, "reason": "checkpoint_lineage_or_generation_mismatch"}
-        if model_id == "chat":
-            if (state.get("data_sha256") != report.get("dataset_sha256")
-                    or state.get("tokenizer_sha256") != report.get("tokenizer_sha256")):
-                return {"verified": False, "reason": "checkpoint_report_provenance_mismatch"}
-    except Exception:
+        if model_id == "chat" and (
+            state.get("data_sha256") != report.get("dataset_sha256")
+            or state.get("tokenizer_sha256") != report.get("tokenizer_sha256")
+        ):
+            return {"verified": False, "reason": "checkpoint_report_provenance_mismatch"}
+    except Exception:  # noqa: BLE001 - invalid checkpoints must remain unverified
         return {"verified": False, "reason": "checkpoint_semantic_validation_failed"}
     if journal_attempt is not None and journal_attempt.get("state") == "terminal_recorded":
         expected_report_status = {
@@ -450,7 +455,7 @@ def _training_outcome(
                 return "training_report_checkpoint_provenance_mismatch_not_released"
             if checkpoint_state.get("tokenizer_sha256") != report.get("tokenizer_sha256"):
                 return "training_report_checkpoint_provenance_mismatch_not_released"
-    except Exception:
+    except Exception:  # noqa: BLE001 - invalid checkpoints must remain unverified
         return "training_checkpoint_semantic_validation_failed_not_released"
 
     return "training_interrupted_not_released" if interrupted else "training_completed_not_released"
@@ -563,6 +568,12 @@ def run_family(
                 command = list(plan["command"])
                 if python_executable:
                     command[0] = python_executable
+                checkpoint = repo / plan["checkpoint"]
+                if (
+                    (checkpoint.is_file() or Path(str(checkpoint) + ".previous").is_file())
+                    and "--resume" not in command
+                ):
+                    command.extend(["--resume", plan["checkpoint"]])
                 if not execute:
                     rows.append({**plan, "status": "ready_not_started"})
                     continue
@@ -629,7 +640,7 @@ def run_family(
                 persist("interrupted" if _STOP_REQUESTED else "running", model_id if _STOP_REQUESTED else None)
                 if _STOP_REQUESTED:
                     break
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - isolate failure to this model attempt
                 if rows and rows[-1].get("model_id") == model_id and rows[-1].get("status") == "running":
                     row = rows[-1]
                     row["status"] = "blocked"

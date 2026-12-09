@@ -1,14 +1,14 @@
 import hashlib
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 import torch
 
-import aethrion.specialist_train as specialist_train
+from aethrion import specialist_train
 from aethrion.specialist_train import _to_batch, train_specialist
 
 
@@ -94,9 +94,10 @@ class SpecialistTrainingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as outside:
             root = Path(folder).resolve()
             for invalid in ("../outside", str(Path(outside) / "artifacts")):
-                with self.subTest(invalid=invalid):
-                    with self.assertRaisesRegex(ValueError, "escapes|parent traversal"):
-                        _resolve_artifact_path(root, invalid, "output_dir")
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                    ValueError, "escapes|parent traversal"
+                ):
+                    _resolve_artifact_path(root, invalid, "output_dir")
             self.assertEqual(_resolve_artifact_path(root, "artifacts/models/code", "output_dir"), root / "artifacts/models/code")
 
     def test_specialist_artifact_paths_reject_symlink_escape(self):
@@ -133,9 +134,8 @@ class SpecialistTrainingTests(unittest.TestCase):
             for key, value in invalid_cases:
                 candidate = dict(base)
                 candidate[key] = value
-                with self.subTest(key=key, value=value):
-                    with self.assertRaises(ValueError):
-                        train_specialist(candidate, missing_manifest)
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    train_specialist(candidate, missing_manifest)
 
     def test_unapproved_specialist_data_never_starts_training(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -195,6 +195,7 @@ class SpecialistTrainingTests(unittest.TestCase):
 
     def test_specialist_checkpoint_recovers_when_checksum_valid_latest_is_unsafe(self):
         import warnings
+
         from aethrion.specialist_train import _load_checkpoint, _save_checkpoint
 
         class UnsafePayload:
@@ -240,6 +241,7 @@ class SpecialistTrainingTests(unittest.TestCase):
 
     def test_specialist_sidecar_replace_crash_recovers_durable_previous_generation(self):
         from unittest.mock import patch
+
         from aethrion.specialist_train import _capture_rng_state, _load_checkpoint, _save_checkpoint
 
         with tempfile.TemporaryDirectory() as directory:
@@ -263,9 +265,11 @@ class SpecialistTrainingTests(unittest.TestCase):
                     raise OSError("simulated interruption before live sidecar promotion")
                 return original_replace(source, destination)
 
-            with patch("aethrion.specialist_train.os.replace", side_effect=fail_live_sidecar):
-                with self.assertRaisesRegex(OSError, "simulated interruption"):
-                    _save_checkpoint(checkpoint, {**base, "step": 1})
+            with (
+                patch("aethrion.specialist_train.os.replace", side_effect=fail_live_sidecar),
+                self.assertRaisesRegex(OSError, "simulated interruption"),
+            ):
+                _save_checkpoint(checkpoint, {**base, "step": 1})
 
             recovered = _load_checkpoint(checkpoint, torch.device("cpu"))
             self.assertEqual(recovered["step"], 0)
@@ -297,14 +301,18 @@ class SpecialistTrainingTests(unittest.TestCase):
                 original_replace = specialist_train.os.replace
                 target = Path(directory) / target_name
 
-                def fail_at_boundary(source, destination):
+                def fail_at_boundary(
+                    source, destination, target=target, original_replace=original_replace
+                ):
                     if Path(destination) == target:
                         raise OSError("simulated specialist promotion interruption")
                     return original_replace(source, destination)
 
-                with patch("aethrion.specialist_train.os.replace", side_effect=fail_at_boundary):
-                    with self.assertRaisesRegex(OSError, "simulated specialist promotion"):
-                        _save_checkpoint(checkpoint, {**base, "step": 1})
+                with (
+                    patch("aethrion.specialist_train.os.replace", side_effect=fail_at_boundary),
+                    self.assertRaisesRegex(OSError, "simulated specialist promotion"),
+                ):
+                    _save_checkpoint(checkpoint, {**base, "step": 1})
 
                 self.assertEqual(_load_checkpoint(checkpoint, torch.device("cpu"))["step"], 0)
                 previous = Path(str(checkpoint) + ".previous")
@@ -385,7 +393,7 @@ class SpecialistTrainingTests(unittest.TestCase):
 
             payload = json.loads(manifest.read_text(encoding="utf-8"))
             payload["sources"][0]["permitted_use"] = (
-                "Changed after checkpoint creation; resume must be rejected."
+                "Permitted for model training under an altered manifest; resume must be rejected."
             )
             manifest.write_text(json.dumps(payload), encoding="utf-8")
 
@@ -393,7 +401,12 @@ class SpecialistTrainingTests(unittest.TestCase):
                 train_specialist(config, manifest, resume=checkpoint)
 
     def test_specialist_checkpoint_recovers_when_latest_rng_snapshot_is_malformed(self):
-        from aethrion.specialist_train import _capture_rng_state, _load_checkpoint, _save_checkpoint, _sha256
+        from aethrion.specialist_train import (
+            _capture_rng_state,
+            _load_checkpoint,
+            _save_checkpoint,
+            _sha256,
+        )
 
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / "checkpoint_last.pt"
@@ -470,9 +483,14 @@ class SpecialistTrainingTests(unittest.TestCase):
                     raise OSError("simulated specialist first-generation sidecar interruption")
                 return original_replace(source, destination)
 
-            with patch("aethrion.specialist_train.os.replace", side_effect=fail_first_live_sidecar):
-                with self.assertRaisesRegex(OSError, "first-generation sidecar interruption"):
-                    _save_checkpoint(checkpoint, payload)
+            with (
+                patch(
+                    "aethrion.specialist_train.os.replace",
+                    side_effect=fail_first_live_sidecar,
+                ),
+                self.assertRaisesRegex(OSError, "first-generation sidecar interruption"),
+            ):
+                _save_checkpoint(checkpoint, payload)
 
             self.assertTrue(checkpoint.is_file())
             self.assertFalse(sidecar.exists())

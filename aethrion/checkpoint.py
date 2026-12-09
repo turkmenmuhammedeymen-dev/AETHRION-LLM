@@ -94,6 +94,8 @@ def save_checkpoint(payload: dict[str, Any], path: str | Path) -> str:
     sidecar_temporary = Path(str(sidecar) + ".tmp")
     previous = Path(str(target) + ".previous")
     previous_sidecar = _sidecar(previous)
+    previous_tmp = Path(str(previous) + ".tmp")
+    previous_sidecar_tmp = Path(str(previous_sidecar) + ".tmp")
 
     try:
         torch.save(payload, temporary)
@@ -107,17 +109,21 @@ def save_checkpoint(payload: dict[str, Any], path: str | Path) -> str:
         if target.is_file() and sidecar.is_file():
             try:
                 _load_verified_checkpoint(target, "cpu")
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
+                # Invalid generations must never be copied as recovery backups.
                 pass
             else:
-                previous_tmp = Path(str(previous) + ".tmp")
-                previous_sidecar_tmp = Path(str(previous_sidecar) + ".tmp")
                 shutil.copy2(target, previous_tmp)
                 shutil.copy2(sidecar, previous_sidecar_tmp)
                 _fsync_file(previous_tmp)
                 _fsync_file(previous_sidecar_tmp)
                 os.replace(previous_tmp, previous)
-                os.replace(previous_sidecar_tmp, previous_sidecar)
+                try:
+                    os.replace(previous_sidecar_tmp, previous_sidecar)
+                except OSError:
+                    previous.unlink(missing_ok=True)
+                    previous_sidecar.unlink(missing_ok=True)
+                    raise
                 # Make the complete backup pair durable before touching the live pair.
                 _fsync_directory(target.parent)
 
@@ -131,6 +137,8 @@ def save_checkpoint(payload: dict[str, Any], path: str | Path) -> str:
     finally:
         temporary.unlink(missing_ok=True)
         sidecar_temporary.unlink(missing_ok=True)
+        previous_tmp.unlink(missing_ok=True)
+        previous_sidecar_tmp.unlink(missing_ok=True)
 
 
 def _validate_rng_state(state: Any) -> None:
@@ -201,9 +209,9 @@ def _load_verified_checkpoint(
         if not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value.lower()):
             raise ValueError(f"Checkpoint {key} is invalid.")
     if not isinstance(state["model"], dict) or not isinstance(state["optimizer"], dict):
-        raise ValueError("Checkpoint model or optimizer state is invalid.")
+        raise ValueError("Checkpoint model or optimizer state is invalid.")  # noqa: TRY004
     if not isinstance(state["scaler"], dict) or not isinstance(state["model_config"], dict):
-        raise ValueError("Checkpoint scaler or model configuration is invalid.")
+        raise ValueError("Checkpoint scaler or model configuration is invalid.")  # noqa: TRY004
     _validate_rng_state(state["rng_state"])
     return state
 
@@ -217,10 +225,10 @@ def load_checkpoint(
     previous = Path(str(target) + ".previous")
     try:
         return _load_verified_checkpoint(target, map_location)
-    except Exception as primary_error:
+    except Exception as primary_error:  # noqa: BLE001
         try:
             recovered = _load_verified_checkpoint(previous, map_location)
-        except Exception:
+        except Exception:  # noqa: BLE001
             raise primary_error
         warnings.warn(
             f"Latest checkpoint could not be verified and safely loaded; recovering from {previous}.",

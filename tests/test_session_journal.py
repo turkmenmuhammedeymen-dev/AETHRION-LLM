@@ -3,7 +3,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aethrion.session_journal import append_session_event, audit_session_journal, audit_session_artifacts
+from aethrion.session_journal import (
+    append_session_event,
+    audit_session_artifacts,
+    audit_session_journal,
+)
 
 
 class SessionJournalIntegrityTests(unittest.TestCase):
@@ -90,7 +94,7 @@ class SessionJournalIntegrityTests(unittest.TestCase):
     def test_legacy_unhashed_journal_is_not_claimed_verified(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "legacy.jsonl"
-            path.write_text(json.dumps({"event": "session_started", "session_id": "old"}) + "\\n",
+            path.write_text(json.dumps({"event": "session_started", "session_id": "old"}) + "\n",
                             encoding="utf-8")
             result = audit_session_journal(path, "old")
             self.assertFalse(result["valid"])

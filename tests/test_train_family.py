@@ -3,7 +3,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from aethrion.train_family import MODEL_IDS, FamilyTrainingError, _resolve_output_dir, preflight_model, run_family
+from aethrion.train_family import (
+    MODEL_IDS,
+    FamilyTrainingError,
+    _resolve_output_dir,
+    preflight_model,
+    run_family,
+)
 
 
 class FamilyTrainingOrchestratorTests(unittest.TestCase):
@@ -34,7 +40,7 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self._empty_repo(root)
-            with self.assertRaises(Exception):
+            with self.assertRaises(FamilyTrainingError):
                 preflight_model(root, "chat")
 
     def test_all_missing_specialist_manifests_are_blocked(self):
@@ -70,22 +76,28 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             root = Path(folder).resolve()
             for invalid in ("", ".", "..", "../outside", str(root / "absolute"),
                             r"artifacts\\models\\code", "C:/outside", "artifacts/./code", "artifacts//code"):
-                with self.subTest(invalid=invalid):
-                    with self.assertRaises(FamilyTrainingError):
-                        _resolve_output_dir(root, invalid)
+                with (
+                    self.subTest(invalid=invalid),
+                    self.assertRaises(FamilyTrainingError),
+                ):
+                    _resolve_output_dir(root, invalid)
 
     def test_output_directory_rejects_windows_and_ambiguous_relative_paths(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             for invalid in (r"artifacts\\models\\code", "C:/outside", "artifacts/./code", "artifacts//code"):
-                with self.subTest(invalid=invalid):
-                    with self.assertRaises(FamilyTrainingError):
-                        _resolve_output_dir(root, invalid)
+                with (
+                    self.subTest(invalid=invalid),
+                    self.assertRaises(FamilyTrainingError),
+                ):
+                    _resolve_output_dir(root, invalid)
 
     def test_empty_model_selection_does_not_fall_back_to_all_models(self):
-        with tempfile.TemporaryDirectory() as folder:
-            with self.assertRaisesRegex(FamilyTrainingError, "At least one model"):
-                run_family(folder, selected=[])
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            self.assertRaisesRegex(FamilyTrainingError, "At least one model"),
+        ):
+            run_family(folder, selected=[])
 
     def test_output_directory_rejects_symlink_escape(self):
         with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as outside:
@@ -99,9 +111,11 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             for invalid in (r"C:\\outside.txt", r"..\\outside.txt", "./inside.txt", "data//corpus.txt"):
-                with self.subTest(invalid=invalid):
-                    with self.assertRaises(FamilyTrainingError):
-                        _resolve_repo_input(root, invalid, "data_path")
+                with (
+                    self.subTest(invalid=invalid),
+                    self.assertRaises(FamilyTrainingError),
+                ):
+                    _resolve_repo_input(root, invalid, "data_path")
 
     def test_base_training_input_paths_require_existing_regular_files(self):
         from aethrion.train_family import _resolve_repo_input
@@ -119,9 +133,11 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             root = Path(folder).resolve()
             for field in ("data_path", "tokenizer_path"):
                 for invalid in ("", "../outside.txt", str(root / "outside.txt")):
-                    with self.subTest(field=field, invalid=invalid):
-                        with self.assertRaises(FamilyTrainingError):
-                            _resolve_repo_input(root, invalid, field)
+                    with (
+                        self.subTest(field=field, invalid=invalid),
+                        self.assertRaises(FamilyTrainingError),
+                    ):
+                        _resolve_repo_input(root, invalid, field)
 
     def test_base_training_input_paths_reject_symlink_escape(self):
         from aethrion.train_family import _resolve_repo_input
@@ -186,6 +202,16 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
                  patch("aethrion.train_family._training_outcome", return_value="training_completed_not_released"):
                 popen.return_value.wait.return_value = 0
                 popen.return_value.poll.return_value = 0
+                output = root / "artifacts" / "chat"
+                output.mkdir(parents=True)
+                (output / "training_report.json").write_text(
+                    json.dumps({
+                        "report_created_at_ns": 1,
+                        "checkpoint_generation": 1,
+                        "checkpoint_sha256": "a" * 64,
+                    }),
+                    encoding="utf-8",
+                )
                 report = run_family(root, selected=["chat"], execute=True)
 
             self.assertTrue(report["training_started"])
@@ -201,7 +227,13 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             self.assertEqual(snapshot["released_count"], 0)
             self.assertEqual(
                 [event["event"] for event in events],
-                ["session_started", "model_started", "model_finished", "session_completed"],
+                [
+                    "session_started",
+                    "model_attempt_started",
+                    "model_started",
+                    "model_finished",
+                    "session_completed",
+                ],
             )
 
     def test_keyboard_interrupt_persists_interrupted_family_session(self):
@@ -218,9 +250,19 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             }
             with patch("aethrion.train_family.preflight_model", return_value=plan), \
                  patch("aethrion.train_family.subprocess.Popen") as popen, \
-                 patch("aethrion.train_family._training_outcome", return_value="training_completed_not_released"):
+                 patch("aethrion.train_family._training_outcome", return_value="training_interrupted_not_released"):
                 popen.return_value.wait.side_effect = [KeyboardInterrupt, -2]
                 popen.return_value.poll.return_value = None
+                output = root / "artifacts" / "chat"
+                output.mkdir(parents=True)
+                (output / "training_report.json").write_text(
+                    json.dumps({
+                        "report_created_at_ns": 1,
+                        "checkpoint_generation": 1,
+                        "checkpoint_sha256": "a" * 64,
+                    }),
+                    encoding="utf-8",
+                )
                 report = run_family(root, selected=["chat"], execute=True)
 
             popen.return_value.send_signal.assert_called_once()
@@ -245,8 +287,13 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
                 "checkpoint": "artifacts/chat/checkpoint_last.pt",
                 "output_dir": "artifacts/chat",
             }
-            with patch("aethrion.train_family.preflight_model", return_value=plan), \\
-                 patch("aethrion.train_family.subprocess.Popen", side_effect=OSError("runner unavailable")):
+            with (
+                patch("aethrion.train_family.preflight_model", return_value=plan),
+                patch(
+                    "aethrion.train_family.subprocess.Popen",
+                    side_effect=OSError("runner unavailable"),
+                ),
+            ):
                 report = run_family(root, selected=["chat"], execute=True)
 
             self.assertFalse(report["training_started"])
@@ -271,9 +318,14 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
                 "checkpoint": "artifacts/chat/checkpoint_last.pt",
                 "output_dir": "artifacts/chat",
             }
-            with patch("aethrion.train_family.preflight_model", return_value=plan), \\
-                 patch("aethrion.train_family.subprocess.Popen") as popen, \\
-                 patch("aethrion.train_family._training_outcome", return_value="training_interrupted_not_released"):
+            with (
+                patch("aethrion.train_family.preflight_model", return_value=plan),
+                patch("aethrion.train_family.subprocess.Popen") as popen,
+                patch(
+                    "aethrion.train_family._training_outcome",
+                    return_value="training_interrupted_not_released",
+                ),
+            ):
                 popen.return_value.wait.return_value = 0
                 popen.return_value.poll.return_value = 0
                 run_family(root, selected=["chat"], execute=True)
@@ -325,7 +377,6 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
 
 
     def _write_verified_report_fixture(self, root: Path, *, model_id="code", status="training_complete_not_released", session_id=None, attempt_id=None):
-        import hashlib
         import json
         import time
 
@@ -355,8 +406,9 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
         return output, checkpoint, report
 
     def test_training_outcome_accepts_only_fresh_report_with_matching_checkpoint(self):
-        from aethrion.train_family import _training_outcome
         import time
+
+        from aethrion.train_family import _training_outcome
 
         with tempfile.TemporaryDirectory() as folder:
             output, checkpoint, _ = self._write_verified_report_fixture(Path(folder))
@@ -398,16 +450,17 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
     def test_training_outcome_recovers_exact_previous_generation_named_by_report(self):
         import hashlib
         import shutil
+
         from aethrion.train_family import _training_outcome
 
         with tempfile.TemporaryDirectory() as folder:
-            output, checkpoint, report = self._write_verified_report_fixture(
+            output, checkpoint, _report = self._write_verified_report_fixture(
                 Path(folder), session_id="session-prev", attempt_id="attempt-prev"
             )
             previous = Path(str(checkpoint) + ".previous")
             shutil.copy2(checkpoint, previous)
             previous_hash = hashlib.sha256(previous.read_bytes()).hexdigest()
-            Path(str(previous) + ".sha256").write_text(previous_hash + "\\n", encoding="ascii")
+            Path(str(previous) + ".sha256").write_text(previous_hash + "\n", encoding="ascii")
             checkpoint.write_bytes(b"interrupted replacement / corrupt latest generation")
             self.assertEqual(
                 _training_outcome(
@@ -421,6 +474,7 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
     def test_attempt_checkpoint_binding_finds_reported_previous_generation(self):
         import hashlib
         import shutil
+
         from aethrion.train_family import _verify_attempt_checkpoint_binding
 
         with tempfile.TemporaryDirectory() as folder:
@@ -430,7 +484,7 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             previous = Path(str(checkpoint) + ".previous")
             shutil.copy2(checkpoint, previous)
             previous_hash = hashlib.sha256(previous.read_bytes()).hexdigest()
-            Path(str(previous) + ".sha256").write_text(previous_hash + "\\n", encoding="ascii")
+            Path(str(previous) + ".sha256").write_text(previous_hash + "\n", encoding="ascii")
             checkpoint.write_bytes(b"damaged-new-generation")
             result = _verify_attempt_checkpoint_binding(
                 output, "code", "session-prev", "attempt-prev",
@@ -476,6 +530,7 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
                 "checkpoint_generation": report["checkpoint_generation"],
                 "checkpoint_sha256": report["checkpoint_sha256"],
                 "report_created_at_ns": report["report_created_at_ns"],
+                "terminal_status": "training_completed_not_released",
             }
             result = _verify_attempt_checkpoint_binding(
                 output, "code", "session-audit", "attempt-audit", journal_attempt,
@@ -484,8 +539,9 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             self.assertEqual(result["checkpoint_source"], "latest")
 
     def test_training_outcome_rejects_missing_or_nonfinite_metrics(self):
-        from aethrion.train_family import _training_outcome
         import json
+
+        from aethrion.train_family import _training_outcome
 
         with tempfile.TemporaryDirectory() as folder:
             output, checkpoint, report = self._write_verified_report_fixture(Path(folder))
@@ -497,8 +553,9 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             )
 
     def test_training_outcome_rejects_report_checkpoint_step_mismatch(self):
-        from aethrion.train_family import _training_outcome
         import json
+
+        from aethrion.train_family import _training_outcome
 
         with tempfile.TemporaryDirectory() as folder:
             output, checkpoint, report = self._write_verified_report_fixture(Path(folder))
@@ -510,8 +567,9 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             )
 
     def test_training_outcome_rejects_checkpoint_provenance_mismatch(self):
-        from aethrion.train_family import _training_outcome
         import json
+
+        from aethrion.train_family import _training_outcome
 
         with tempfile.TemporaryDirectory() as folder:
             output, checkpoint, report = self._write_verified_report_fixture(Path(folder))
@@ -545,25 +603,31 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             )
 
     def test_training_outcome_rejects_report_timestamp_from_prior_attempt(self):
-        from aethrion.train_family import _training_outcome
+        import os
         import time
+
+        from aethrion.train_family import _training_outcome
 
         with tempfile.TemporaryDirectory() as folder:
             output, checkpoint, report = self._write_verified_report_fixture(Path(folder))
             report["report_created_at_ns"] = time.time_ns() - 10_000_000_000
             import json
-            (output / "training_report.json").write_text(json.dumps(report), encoding="utf-8")
+            report_path = output / "training_report.json"
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            started_at_ns = time.time_ns()
+            os.utime(report_path, ns=(started_at_ns + 1, started_at_ns + 1))
             self.assertEqual(
                 _training_outcome(
                     output, "code", 0, checkpoint_path=checkpoint,
-                    started_at_ns=time.time_ns(),
+                    started_at_ns=started_at_ns,
                 ),
                 "training_report_timestamp_invalid_not_released",
             )
 
     def test_training_outcome_rejects_checkpoint_generation_mismatch(self):
-        from aethrion.train_family import _training_outcome
         import json
+
+        from aethrion.train_family import _training_outcome
 
         with tempfile.TemporaryDirectory() as folder:
             output, checkpoint, report = self._write_verified_report_fixture(
@@ -580,8 +644,9 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             )
 
     def test_training_outcome_rejects_stale_report(self):
-        from aethrion.train_family import _training_outcome
         import time
+
+        from aethrion.train_family import _training_outcome
 
         with tempfile.TemporaryDirectory() as folder:
             output, checkpoint, _ = self._write_verified_report_fixture(Path(folder))
@@ -597,6 +662,8 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
     def test_training_outcome_rejects_missing_held_out_metric_for_chat(self):
         import hashlib
         import json
+        import time
+
         from aethrion.train_family import _training_outcome
 
         with tempfile.TemporaryDirectory() as folder:
@@ -608,6 +675,7 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
                 "release_status": "NOT_RELEASED",
                 "model_id": "chat",
                 "step": 9,
+                "report_created_at_ns": time.time_ns(),
                 "dataset_sha256": "a" * 64,
                 "tokenizer_sha256": "b" * 64,
                 "checkpoint_sha256": hashlib.sha256(checkpoint.read_bytes()).hexdigest(),

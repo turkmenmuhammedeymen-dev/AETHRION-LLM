@@ -7,8 +7,9 @@ intent. Missing modality inputs fail clearly instead of silently falling back.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 from aethrion.routing import Capability, CapabilityRequest, CapabilityRouter
 
@@ -40,7 +41,8 @@ class AssistantResponse:
 # Deterministic high-precision cues. Uncertain requests remain with CHAT.
 _RULES = (
     (Capability.CODE, (
-        "write code", "write a function", "code this", "debug", "fix this code",
+        "write code", "write a function", "write a python function", "code this",
+        "debug", "fix this code",
         "implement", "python code", "javascript code", "refactor", "kod yaz",
         "kodla", "kodu düzelt", "hata ayıkla", "fonksiyon yaz", "programla",
     )),
