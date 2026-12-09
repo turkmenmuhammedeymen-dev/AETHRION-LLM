@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - name: Install CPU-only PyTorch and complete test dependencies
         run: |
@@ -69,7 +69,7 @@ jobs:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: python -m pip install --upgrade "huggingface-hub>=0.30,<1.0"
       - name: Stage the complete Space project
@@ -94,7 +94,7 @@ jobs:
       AETHRION_SPACE_PASSWORD: ${{ secrets.AETHRION_SPACE_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: python -m pip install --upgrade "huggingface-hub>=0.30,<1.0" gradio_client
       - name: Complete training (never a release)
@@ -115,7 +115,7 @@ jobs:
       FRESH: ${{ github.event.inputs.fresh }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - name: Install CPU-only PyTorch and minimal training dependencies
         run: |
@@ -153,7 +153,7 @@ jobs:
       AETHRION_BASE_AUDIT_HMAC_KEY: ${{ secrets.AETHRION_BASE_AUDIT_HMAC_KEY }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: bash scripts/install_cpu_training_deps.sh full
       - name: CHAT instruction tuning from the verified BASE checkpoint (never a release)
@@ -165,7 +165,7 @@ jobs:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: bash scripts/install_cpu_training_deps.sh full
       - run: python ci/audit_and_evaluate.py --output aethrion-specialist-evaluation.json
@@ -179,7 +179,7 @@ jobs:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: bash scripts/install_cpu_training_deps.sh full
       - run: python ci/generate_samples.py --out samples
