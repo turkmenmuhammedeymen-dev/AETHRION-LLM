@@ -1,9 +1,9 @@
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -11,7 +11,6 @@ from aethrion.specialist_prepare import prepare_text_dataset
 from aethrion.specialist_prepare_audio import prepare_audio_dataset
 from aethrion.specialist_prepare_visual import prepare_visual_dataset
 from aethrion.tokenizer import ByteBPETokenizer
-
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ARGS = {
