@@ -24,10 +24,15 @@ class CapabilityRouterTests(unittest.TestCase):
 
     def test_unconfigured_image_or_3d_provider_fails_clearly(self):
         router = CapabilityRouter()
-        for capability in (Capability.IMAGE, Capability.THREE_D):
+        for capability in (Capability.IMAGE, Capability.THREE_D, Capability.VOCODER):
             with self.subTest(capability=capability):
                 with self.assertRaises(CapabilityUnavailable):
                     router.dispatch(capability, CapabilityRequest("Create an asset"))
+
+    def test_vocoder_is_a_distinct_registered_capability(self):
+        router = CapabilityRouter()
+        router.register(Capability.VOCODER, "aethrion.vocoder:AETHRIONVocoder", lambda req: {"audio": "wav"})
+        self.assertEqual(router.available()["vocoder"], "aethrion.vocoder:AETHRIONVocoder")
 
     def test_duplicate_registration_requires_explicit_replace(self):
         router = CapabilityRouter()

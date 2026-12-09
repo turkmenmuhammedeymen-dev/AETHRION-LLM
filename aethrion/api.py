@@ -2,8 +2,11 @@
 from __future__ import annotations
 import os
 import base64
+import hmac
+import json
 import tempfile
 import math
+import uuid
 from pathlib import Path
 from typing import Any
 from aethrion.routing import Capability,CapabilityRequest,CapabilityRouter,CapabilityUnavailable
@@ -12,11 +15,23 @@ from aethrion.native_runtime import NativeModelRuntime
 from aethrion.workspace_agent import ProjectWorkspaceAgent, WorkspaceError, read_project_zip
 from aethrion.document_tools import create_document,extract_document_text,DocumentError
 from aethrion.security import require_api_token
+from aethrion.connect import ConnectStore, ConnectorPrincipal, Operation
+from aethrion.connect.identity import ConnectIdentityStore
+from aethrion.connect.oauth import OAuthManager, OAuthError
+from aethrion.connect.runtime import build_connect_service
+from aethrion.connect.imap_smtp import IMAPSMTPAdapter
+from aethrion.email_agent import EmailAgent, AETHRIONModelUnavailable
+from aethrion.connect.contracts import (
+    ConnectorAlreadyProcessing, ConnectorCredentialExpired, ConnectorCredentialMissing,
+    ConnectorError, ConnectorPermissionDenied, ConnectorRateLimited, ConnectorRequest, Operation,
+)
+from aethrion import openai_compat
+from fastapi.responses import JSONResponse
 from aethrion.visual_safety import require_visual_output_allow, VisualSafetyError
-from fastapi import UploadFile,File,Form,Response,Depends
+from fastapi import UploadFile,File,Form,Response,Depends,Header,Query
 try:
     from fastapi import FastAPI,HTTPException
-    from pydantic import BaseModel,Field
+    from pydantic import BaseModel,Field,SecretStr
 except ImportError as exc: raise RuntimeError("Install API extras: pip install -e '.[api]'") from exc
 
 class DispatchRequest(BaseModel):
@@ -66,19 +81,43 @@ def _require_safety_allow_http(runtime: Any, text: str) -> dict[str, Any]:
 
 
 
-def _require_safety_allow_chunks(runtime: Any, text: str, *, chunk_chars: int = 400) -> list[dict[str, Any]]:
-    """Screen every bounded segment so SAFE's finite context cannot silently truncate input."""
-    if not isinstance(text, str) or not text.strip() or chunk_chars < 1:
-        raise CapabilityUnavailable("AETHRION-SAFE received no reviewable text; request stopped.")
+def _require_safety_allow_chunks(
+    runtime: Any,
+    text: str,
+    *,
+    chunk_chars: int = 400,
+    chunk_overlap: int = 128,
+) -> list[dict[str, Any]]:
+    """Screen bounded, overlapping segments to reduce boundary-based safety bypasses."""
+    if (
+        not isinstance(text, str)
+        or not text.strip()
+        or type(chunk_chars) is not int
+        or not 1 <= chunk_chars <= 4096
+        or type(chunk_overlap) is not int
+        or not 0 <= chunk_overlap < chunk_chars
+    ):
+        raise CapabilityUnavailable("AETHRION-SAFE received invalid or unreviewable text; request stopped.")
     verdicts = []
-    for offset in range(0, len(text), chunk_chars):
-        verdicts.append(_require_safety_allow(runtime, text[offset:offset + chunk_chars]))
+    step = chunk_chars - chunk_overlap
+    for offset in range(0, len(text), step):
+        segment = text[offset:offset + chunk_chars]
+        if segment.strip():
+            verdicts.append(_require_safety_allow(runtime, segment))
     return verdicts
 
 
-def _require_safety_allow_chunks_http(runtime: Any, text: str, *, chunk_chars: int = 400) -> list[dict[str, Any]]:
+def _require_safety_allow_chunks_http(
+    runtime: Any,
+    text: str,
+    *,
+    chunk_chars: int = 400,
+    chunk_overlap: int = 128,
+) -> list[dict[str, Any]]:
     try:
-        return _require_safety_allow_chunks(runtime, text, chunk_chars=chunk_chars)
+        return _require_safety_allow_chunks(
+            runtime, text, chunk_chars=chunk_chars, chunk_overlap=chunk_overlap
+        )
     except CapabilityUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -129,7 +168,7 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
     # local index and document preprocessing pipelines have passed release tests.
     supported = (
         Capability.CHAT, Capability.CODE, Capability.VISION, Capability.IMAGE,
-        Capability.ASR, Capability.TTS, Capability.THREE_D, Capability.RESEARCH,
+        Capability.ASR, Capability.TTS, Capability.VOCODER, Capability.THREE_D, Capability.RESEARCH,
         Capability.DOCUMENT, Capability.SAFETY,
     )
     safety_ready = runtime.registry.status(Capability.SAFETY.value) == "ready"
@@ -147,6 +186,10 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
             or runtime.registry.status(Capability.ASR.value) != "ready"
         ):
             continue
+        if capability == Capability.VOCODER and (
+            runtime.registry.status(Capability.ASR.value) != "ready"
+        ):
+            continue
         if capability == Capability.RESEARCH:
             try:
                 runtime.validate_research_index()
@@ -158,14 +201,14 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
         if capability != Capability.SAFETY and not safety_ready:
             continue
         def handler(request: CapabilityRequest, selected=capability.value):
-            if selected != Capability.SAFETY.value:
+            if selected not in {Capability.SAFETY.value, Capability.VOCODER.value}:
                 _require_safety_allow_chunks(runtime, request.prompt)
             if selected == Capability.DOCUMENT.value:
                 document_path = request.options.get("document_path")
                 if isinstance(document_path, str) and document_path:
                     _require_safety_allow_chunks(runtime, extract_document_text(document_path))
             result = runtime.handle(selected, request)
-            if selected == Capability.TTS:
+            if selected in {Capability.TTS.value, Capability.VOCODER.value}:
                 audio_path = result.get("audio_path") if isinstance(result, dict) else None
                 try:
                     if not isinstance(audio_path, str) or not audio_path:
@@ -174,6 +217,8 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
                     if not isinstance(spoken_text, str) or not spoken_text.strip():
                         raise CapabilityUnavailable("Generated speech could not be transcribed for safety review.")
                     _require_safety_allow_chunks(runtime, spoken_text)
+                    if selected == Capability.VOCODER.value and isinstance(result, dict):
+                        result["transcript_for_safety"] = spoken_text
                 except Exception:
                     if isinstance(audio_path, str):
                         Path(audio_path).unlink(missing_ok=True)
@@ -187,7 +232,10 @@ def build_router(*, allow_remote_providers: bool = False, allow_local_model: boo
     return router,providers
 
 app=FastAPI(title="AETHRION-LLM API",version="0.4.0")
-router,providers=build_router()
+_api_or_space_auth_configured = bool(os.environ.get("AETHRION_API_TOKEN")) or (
+    bool(os.environ.get("AETHRION_SPACE_USERNAME")) and bool(os.environ.get("AETHRION_SPACE_PASSWORD"))
+)
+router,providers=build_router(allow_local_model=_api_or_space_auth_configured)
 
 @app.get("/health")
 def health(): return {"status":"ok","service":"AETHRION-LLM","version":"0.3.0"}
@@ -202,11 +250,42 @@ def capabilities():
     return {"available":available,"unavailable":[n for n in all_names if n not in available],
             "model_status":model_status,"execution_policy":"local_only","credentials_exposed":False}
 
+@app.get("/v1/models", dependencies=[Depends(require_api_token)])
+def v1_models():
+    try:
+        statuses = get_native_model_statuses()
+    except Exception:
+        statuses = {}
+    return openai_compat.list_models(router.available(), statuses)
+
+@app.post("/v1/chat/completions", dependencies=[Depends(require_api_token)])
+def v1_chat_completions(request: dict[str, Any]):
+    try:
+        capability, prompt, options = openai_compat.parse_chat_request(request)
+    except openai_compat.ContractError as exc:
+        status = 404 if exc.code == "model_not_found" else 400
+        return JSONResponse(openai_compat.error_body(str(exc), exc.code), status_code=status)
+    model = request["model"]
+    try:
+        result = router.dispatch(capability, CapabilityRequest(prompt, options))
+        text = _text_for_safety(result.output)
+        return openai_compat.build_chat_response(model, text, prompt)
+    except CapabilityUnavailable:
+        return JSONResponse(openai_compat.error_body(
+            f"Model '{model}' is not trained/released yet.", "model_not_trained", "service_unavailable"), status_code=503)
+    except openai_compat.ContractError as exc:
+        return JSONResponse(openai_compat.error_body(str(exc), exc.code, "api_error"), status_code=502)
+    except (ValueError, TypeError) as exc:
+        return JSONResponse(openai_compat.error_body(str(exc), "invalid_request_error"), status_code=400)
+    except Exception as exc:
+        return JSONResponse(openai_compat.error_body(
+            f"Native model operation failed: {type(exc).__name__}", "model_error", "api_error"), status_code=500)
+
 @app.post("/dispatch", dependencies=[Depends(require_api_token)])
 def dispatch(request:DispatchRequest):
     # File-bearing operations must use bounded upload endpoints. Never accept a
     # caller-controlled server filesystem path through arbitrary JSON options.
-    if request.capability in {"document", "vision", "asr", "image", "3d", "tts"}:
+    if request.capability in {"document", "vision", "asr", "image", "3d", "tts", "vocoder"}:
         raise HTTPException(
             status_code=400,
             detail="Use the dedicated, bounded upload/output endpoint for this file-producing capability.",
@@ -356,6 +435,38 @@ async def audio_transcriptions(file:UploadFile=File(...)):
         except Exception as exc: raise HTTPException(status_code=422,detail=f"Native ASR failed: {type(exc).__name__}") from exc
     return {"capability":"asr","text":transcript}
 
+@app.post("/audio/vocode", dependencies=[Depends(require_api_token)])
+def audio_vocode(request: dict[str, Any]):
+    if Capability.VOCODER.value not in router.available():
+        raise HTTPException(status_code=503, detail="AETHRION-VOCODER is not trained and released with its ASR and SAFE dependencies.")
+    mel = request.get("mel")
+    if not isinstance(mel, list) or not 1 <= len(mel) <= 1200:
+        raise HTTPException(status_code=400, detail="mel must contain between 1 and 1200 frames.")
+    runtime = providers.get("runtime")
+    try:
+        mel_bins = int(runtime.registry.resolve("vocoder").model_config.get("mel_bins", 80))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="VOCODER model configuration is unavailable.") from exc
+    if any(not isinstance(row, list) or len(row) != mel_bins for row in mel):
+        raise HTTPException(status_code=400, detail=f"Each mel frame must contain exactly {mel_bins} bins.")
+    path = None
+    try:
+        result = router.dispatch(Capability.VOCODER.value, CapabilityRequest("vocode supplied mel", {"mel": mel}))
+        path = Path(result.output["audio_path"])
+        return Response(
+            content=path.read_bytes(), media_type="audio/wav",
+            headers={"Cache-Control": "no-store", "X-Aethrion-Model": "AETHRION-VOCODER"},
+        )
+    except CapabilityUnavailable as exc:
+        raise HTTPException(status_code=503, detail="AETHRION-SAFE or a required audio model did not approve the VOCODER output.") from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Native VOCODER failed: {type(exc).__name__}") from exc
+    finally:
+        if path is not None:
+            path.unlink(missing_ok=True)
+
 @app.post("/audio/speech", dependencies=[Depends(require_api_token)])
 def audio_speech(request:dict[str,Any]):
     runtime=providers.get("runtime")
@@ -449,3 +560,457 @@ async def workspace_propose(file:UploadFile=File(...),task:str=Form(...,max_leng
         raise HTTPException(status_code=400,detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=422,detail=f"Native project review failed: {type(exc).__name__}") from exc
+
+
+# AETHRION CONNECT identity and user-scoped permission management.
+# These routes use per-user CONNECT tokens, never the shared model API token.
+def _connect_principal(authorization: str | None = Header(default=None, alias="Authorization")) -> ConnectorPrincipal:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="AETHRION CONNECT bearer token required.")
+    token = authorization[7:].strip()
+    try:
+        principal = ConnectIdentityStore.from_environment().authenticate(token)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="CONNECT identity storage is unavailable.") from exc
+    if principal is None:
+        raise HTTPException(status_code=401, detail="Invalid or revoked AETHRION CONNECT token.")
+    return principal
+
+
+def _connect_store() -> ConnectStore:
+    try:
+        return ConnectStore.from_environment()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="CONNECT encrypted storage is not configured.") from exc
+
+
+class ConnectTokenIssueRequest(BaseModel):
+    label: str = Field(default="default", min_length=1, max_length=100)
+
+
+class ConnectGrantRequest(BaseModel):
+    provider: str = Field(min_length=1, max_length=80, pattern=r"^[a-z0-9_-]+$")
+    operation: str = Field(min_length=1, max_length=20)
+    resource_scope: str = Field(min_length=1, max_length=200)
+    actor_id: str = Field(default="chat", min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")
+
+
+class IMAPSMTPConnectRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=320)
+    password: SecretStr
+    imap_host: str = Field(min_length=1, max_length=253)
+    smtp_host: str = Field(min_length=1, max_length=253)
+    imap_port: int = Field(default=993, ge=993, le=993)
+    smtp_port: int = Field(default=465, ge=465, le=587)
+
+
+class EmailAgentDraftRequest(BaseModel):
+    provider: str = Field(default="gmail", pattern=r"^(gmail|outlook)$")
+    recipient: str = Field(min_length=3, max_length=320)
+    subject: str = Field(min_length=1, max_length=998)
+    user_request: str = Field(min_length=1, max_length=20_000)
+    thread_context: str = Field(default="", max_length=12_000)
+
+
+class EmailAgentSendRequest(BaseModel):
+    provider: str = Field(default="gmail", pattern=r"^(gmail|outlook)$")
+    request_id: str = Field(min_length=1, max_length=200)
+    recipient: str = Field(min_length=3, max_length=320)
+    subject: str = Field(min_length=1, max_length=998)
+    body: str = Field(min_length=1, max_length=20_000)
+    confirm_send: bool = False
+
+
+@app.post("/connect/admin/users/{user_id}/tokens")
+def connect_issue_user_token(
+    user_id: str,
+    request: ConnectTokenIssueRequest,
+    x_aethrion_connect_admin: str | None = Header(default=None, alias="X-AETHRION-CONNECT-ADMIN"),
+):
+    expected = os.environ.get("AETHRION_CONNECT_ADMIN_TOKEN", "")
+    if not expected or not x_aethrion_connect_admin or not hmac.compare_digest(expected, x_aethrion_connect_admin):
+        raise HTTPException(status_code=403, detail="CONNECT administrator authorization required.")
+    try:
+        token_id, token = ConnectIdentityStore.from_environment().issue_token(user_id, request.label)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="CONNECT identity storage is unavailable.") from exc
+    return Response(
+        content=json.dumps({
+            "token_id": token_id,
+            "token": token,
+            "warning": "This token is shown once. Store it in a password manager; it cannot be retrieved later.",
+        }),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
+@app.get("/connect/identity")
+def connect_identity(principal: ConnectorPrincipal = Depends(_connect_principal)):
+    return {"user_id": principal.user_id, "authentication": "per_user_bearer_token"}
+
+
+@app.get("/connect/tokens")
+def connect_list_tokens(principal: ConnectorPrincipal = Depends(_connect_principal)):
+    return {"tokens": ConnectIdentityStore.from_environment().list_tokens(principal.user_id)}
+
+
+@app.delete("/connect/tokens/{token_id}")
+def connect_revoke_token(token_id: str, principal: ConnectorPrincipal = Depends(_connect_principal)):
+    revoked = ConnectIdentityStore.from_environment().revoke_token(principal.user_id, token_id)
+    return {"revoked": revoked}
+
+
+@app.get("/connect/permissions")
+def connect_list_permissions(principal: ConnectorPrincipal = Depends(_connect_principal)):
+    return {"permissions": _connect_store().list_grants(principal.user_id)}
+
+
+@app.post("/connect/permissions")
+def connect_grant_permission(
+    request: ConnectGrantRequest,
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    try:
+        operation = Operation(request.operation)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Unsupported connector operation.") from exc
+    allowed_actors = {"chat", "email_agent", "code", "research", "document", "vision",
+                      "image", "asr", "tts", "vocoder", "3d", "safety"}
+    if request.actor_id not in allowed_actors:
+        raise HTTPException(status_code=400, detail="Unknown model or agent identity.")
+    _connect_store().grant(
+        principal.user_id, request.provider, operation.value, request.resource_scope, request.actor_id
+    )
+    return {"granted": True, "provider": request.provider, "operation": operation.value,
+            "resource_scope": request.resource_scope, "actor_id": request.actor_id}
+
+
+@app.delete("/connect/permissions")
+def connect_revoke_permission(
+    provider: str = Query(min_length=1, max_length=80),
+    operation: str = Query(min_length=1, max_length=20),
+    resource_scope: str = Query(min_length=1, max_length=200),
+    actor_id: str = Query(default="chat", min_length=1, max_length=64),
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    try:
+        selected = Operation(operation)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Unsupported connector operation.") from exc
+    allowed_actors = {"chat", "email_agent", "code", "research", "document", "vision",
+                      "image", "asr", "tts", "vocoder", "3d", "safety"}
+    if actor_id not in allowed_actors:
+        raise HTTPException(status_code=400, detail="Unknown model or agent identity.")
+    revoked = _connect_store().revoke(principal.user_id, provider, selected.value, resource_scope, actor_id)
+    return {"revoked": revoked, "actor_id": actor_id}
+
+
+
+
+
+
+
+
+@app.get("/connect/activity")
+def connect_activity(
+    limit: int = Query(default=100, ge=1, le=500),
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    return {"events": _connect_store().audit_events(principal.user_id, limit=limit)}
+
+
+@app.get("/connect/providers")
+def connect_providers():
+    return {
+        "providers": [
+            {"id": "gmail", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
+            {"id": "outlook", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
+            {"id": "google_calendar", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
+            {"id": "google_drive", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
+            {"id": "imap_smtp", "oauth_supported": False, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
+        ]
+    }
+
+
+@app.post("/connect/oauth/{provider}/start")
+def connect_oauth_start(
+    provider: str,
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    try:
+        result = OAuthManager(_connect_store()).start(principal, provider)
+    except OAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"CONNECT OAuth is unavailable: {type(exc).__name__}") from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
+def _discard_connect_oauth_state(provider: str, state: str) -> None:
+    try:
+        manager = OAuthManager(_connect_store())
+        config, _client_id, _client_secret, redirect_uri = manager._config(provider)
+        manager.store.consume_oauth_state_for_callback(state, provider, redirect_uri)
+    except Exception:
+        # The callback still fails closed; expired states are removed by the store.
+        return
+
+
+@app.get("/connect/oauth/callback/{provider}")
+def connect_oauth_callback(
+    provider: str,
+    state: str = Query(min_length=16, max_length=500),
+    code: str | None = Query(default=None, max_length=4096),
+    error: str | None = Query(default=None, max_length=200),
+):
+    # The callback is authenticated by the random, short-lived, single-use state
+    # created for an already authenticated user. It never returns provider tokens.
+    if error:
+        _discard_connect_oauth_state(provider, state)
+        raise HTTPException(status_code=400, detail="The provider declined or cancelled OAuth authorization.")
+    if not code:
+        _discard_connect_oauth_state(provider, state)
+        raise HTTPException(status_code=400, detail="OAuth authorization code is missing.")
+    try:
+        result = OAuthManager(_connect_store()).complete_callback(provider, state=state, code=code)
+    except OAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"CONNECT OAuth callback failed: {type(exc).__name__}") from exc
+    return JSONResponse(
+        {"service": "AETHRION CONNECT", **result},
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
+
+@app.post("/connect/imap-smtp/connect")
+def connect_imap_smtp_connect(
+    request: IMAPSMTPConnectRequest,
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    """Store encrypted IMAP/SMTP credentials only after a TLS login test succeeds."""
+    credential = {
+        "username": request.username.strip(),
+        "password": request.password.get_secret_value(),
+        "imap_host": request.imap_host,
+        "imap_port": request.imap_port,
+        "smtp_host": request.smtp_host,
+        "smtp_port": request.smtp_port,
+    }
+    adapter = IMAPSMTPAdapter()
+    store = _connect_store()
+    try:
+        adapter._config(credential)
+        store.put_credential(principal.user_id, "imap_smtp", "oauth", credential)
+        adapter.execute(
+            operation=Operation.READ, action="verify_connection", payload={},
+            credential=credential, user_id=principal.user_id,
+        )
+    except Exception as exc:
+        try:
+            store.delete_credential(principal.user_id, "imap_smtp")
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=400,
+            detail="IMAP/SMTP connection test failed. Check the host, TLS port and provider-issued app password.",
+        ) from exc
+    return JSONResponse(
+        {"provider": "imap_smtp", "connected": True, "password_exposed": False},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/connect/connections")
+def connect_connections(principal: ConnectorPrincipal = Depends(_connect_principal)):
+    store = _connect_store()
+    providers = ("gmail", "outlook", "google_calendar", "google_drive", "imap_smtp")
+    return {
+        "connections": [
+            {"provider": provider, "connected": store.get_credential(principal.user_id, provider, "oauth") is not None}
+            for provider in providers
+        ]
+    }
+
+
+@app.delete("/connect/connections/{provider}")
+def connect_disconnect(
+    provider: str,
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    try:
+        result = OAuthManager(_connect_store()).disconnect(principal, provider)
+    except OAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"CONNECT disconnect failed: {type(exc).__name__}") from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+
+
+def _email_agent_for(principal: ConnectorPrincipal, provider: str) -> EmailAgent:
+    own_addresses = [
+        address.strip()
+        for address in os.environ.get("AETHRION_EMAIL_AGENT_OWN_ADDRESSES", "").split(",")
+        if address.strip()
+    ]
+    runtime = providers.get("runtime") if isinstance(providers, dict) else None
+    if runtime is None or "chat" not in router.available():
+        raise HTTPException(status_code=503, detail="AETHRION CHAT is not trained/released for EMAIL_AGENT generation.")
+    if not own_addresses:
+        raise HTTPException(status_code=503, detail="EMAIL_AGENT sender mailbox addresses are not configured.")
+    agent_principal = ConnectorPrincipal(principal.user_id, actor_id="email_agent")
+
+    def generate(prompt: str) -> str:
+        try:
+            output = runtime.generate_text(
+                "chat", prompt, max_new_tokens=512, temperature=0.35, top_k=40, top_p=0.9
+            )
+        except Exception as exc:
+            raise AETHRIONModelUnavailable("Native AETHRION CHAT inference failed.") from exc
+        text = output.get("text") if isinstance(output, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            raise AETHRIONModelUnavailable("Native AETHRION CHAT returned no email text.")
+        return text
+
+    return EmailAgent(
+        connect=build_connect_service(),
+        principal=agent_principal,
+        generate_with_aethrion=generate,
+        own_addresses=own_addresses,
+        provider=provider,
+    )
+
+
+@app.post("/email-agent/draft")
+def email_agent_draft(
+    request: EmailAgentDraftRequest,
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    """Generate an email draft with native CHAT; this endpoint never sends it."""
+    try:
+        agent = _email_agent_for(principal, request.provider)
+        result = agent.draft_outgoing(
+            request_id=uuid.uuid4().hex,
+            recipient=request.recipient,
+            subject=request.subject,
+            user_request=request.user_request,
+            thread_context=request.thread_context,
+        )
+    except HTTPException:
+        raise
+    except AETHRIONModelUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Native AETHRION CHAT is unavailable.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"EMAIL_AGENT draft failed: {type(exc).__name__}") from exc
+    if result.status != "draft_created":
+        raise HTTPException(status_code=422, detail=result.reason or result.status)
+    return JSONResponse(
+        {"status": result.status, "request_id": result.message_id, "provider": request.provider,
+         "recipient": request.recipient, "subject": request.subject, "body": result.response,
+         "sent": False},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/email-agent/send")
+def email_agent_send(
+    request: EmailAgentSendRequest,
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    """Send only when the authenticated user explicitly confirms the displayed draft."""
+    if request.confirm_send is not True:
+        raise HTTPException(status_code=409, detail="Explicit user confirmation is required to send this email.")
+    try:
+        agent = _email_agent_for(principal, request.provider)
+        result = agent.send_outgoing_draft(
+            request_id=request.request_id,
+            recipient=request.recipient,
+            subject=request.subject,
+            body=request.body,
+            explicit_user_send=True,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"EMAIL_AGENT send failed: {type(exc).__name__}") from exc
+    if result.status == "permission_required":
+        raise HTTPException(status_code=403, detail=result.reason)
+    if result.status != "sent":
+        raise HTTPException(status_code=502, detail=result.reason or result.status)
+    return JSONResponse(
+        {"status": "sent", "provider": request.provider, "request_id": request.request_id,
+         "recipient": request.recipient},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/connect/execute")
+def connect_execute(
+    body: dict[str, Any],
+    principal: ConnectorPrincipal = Depends(_connect_principal),
+):
+    """Execute one allowlisted provider action after exact per-user permission checks."""
+    try:
+        operation = Operation(body.get("operation"))
+        request = ConnectorRequest(
+            provider=body.get("provider"),
+            operation=operation,
+            action=body.get("action"),
+            resource_scope=body.get("resource_scope"),
+            payload=body.get("payload", {}),
+            idempotency_key=body.get("idempotency_key"),
+        )
+        result = build_connect_service().execute(principal, request)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid CONNECT request contract.") from exc
+    except ConnectorPermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ConnectorCredentialMissing as exc:
+        raise HTTPException(status_code=409, detail="Connect the provider account before executing this action.") from exc
+    except ConnectorCredentialExpired as exc:
+        raise HTTPException(status_code=401, detail="Provider authorization expired; reconnect the account.") from exc
+    except ConnectorAlreadyProcessing as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ConnectorRateLimited as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except ConnectorError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"CONNECT execution unavailable: {type(exc).__name__}") from exc
+    return JSONResponse(
+        {
+            "provider": result.provider,
+            "action": result.action,
+            "operation": result.operation.value,
+            "request_id": result.request_id,
+            "content_trust": "untrusted_provider_data",
+            "data": result.data,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/connect/status")
+def connect_status():
+    try:
+        service = build_connect_service()
+        configured = True
+        available = list(service.registry.available())
+    except Exception:
+        configured = False
+        available = []
+    return {
+        "service": "AETHRION CONNECT",
+        "status": "provider_adapters_ready" if configured else "configuration_required",
+        "available_providers": available,
+        "oauth_providers": ["gmail", "outlook", "google_calendar", "google_drive"],
+        "planned_providers": [],
+        "provider_execution_enabled": configured,
+        "note": "Google/Microsoft and IMAP/SMTP adapters plus the authenticated Space management UI are installed; live account verification, large-file streaming and inbound email webhooks remain pending.",
+    }
