@@ -1,0 +1,121 @@
+name: AETHRION Specialist CPU Training
+
+on:
+  workflow_run:
+    workflows: ["aethrion"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Choose one specialist or all ten. CHAT is trained separately."
+        required: true
+        default: all-specialists
+        type: choice
+        options:
+          - all-specialists
+          - code
+          - research
+          - safety
+          - vision
+          - image
+          - asr
+          - tts
+          - vocoder
+          - 3d
+          - document
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aethrion-specialist-training-artifacts
+  cancel-in-progress: false
+
+jobs:
+  # Always run a read-only family preflight after successful main CI. This makes
+  # the workflow useful/visible even when training was not explicitly requested.
+  preflight:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.head_branch == 'main'
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the exact CI-verified source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install data validation dependencies
+        run: |
+          bash scripts/install_cpu_training_deps.sh preflight
+      - name: Validate all ten specialist families without starting training
+        run: |
+          set -o pipefail
+          python ci/trigger_space_training.py --preflight-only \
+            --models code research safety vision image asr tts vocoder 3d document | tee specialist-preflight.log
+          grep -q "^PRE-FLIGHT PASSED:" specialist-preflight.log
+
+  train-specialists:
+    needs: preflight
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        contains(github.event.workflow_run.head_commit.message, '[train-specialists]')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      MODEL_SELECTION: ${{ inputs.model || 'all-specialists' }}
+    steps:
+      - name: Check out the exact CI-verified source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install AETHRION training dependencies
+        run: |
+          bash scripts/install_cpu_training_deps.sh full
+      - name: Resolve an explicit, allowlisted model selection
+        shell: bash
+        run: |
+          case "$MODEL_SELECTION" in
+            all-specialists) MODELS="code research safety vision image asr tts vocoder 3d document" ;;
+            code|research|safety|vision|image|asr|tts|vocoder|3d|document) MODELS="$MODEL_SELECTION" ;;
+            *) echo "Unsupported model selection: $MODEL_SELECTION" >&2; exit 2 ;;
+          esac
+          echo "MODELS=$MODELS" >> "$GITHUB_ENV"
+          echo "Selected models: $MODELS"
+      - name: Run bounded, resumable specialist training on the public CPU runner
+        shell: bash
+        run: |
+          test -n "$HF_TOKEN"
+          read -r -a selected_models <<< "$MODELS"
+          python -u ci/train_on_runner.py \
+            --steps 250 \
+            --max-rounds 60 \
+            --session-timeout 1500 \
+            --deadline-minutes 330 \
+            --fresh-on-stale \
+            --report aethrion-specialist-training-summary.json \
+            --models "${selected_models[@]}"
+      - name: Upload training summary (not a release)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aethrion-specialist-training-summary
+          path: aethrion-specialist-training-summary.json
+          if-no-files-found: warn

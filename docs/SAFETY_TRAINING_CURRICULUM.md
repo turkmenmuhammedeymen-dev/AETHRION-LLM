@@ -1,6 +1,6 @@
 # AETHRION Safety Training Curriculum
 
-Status: specification drafted; **no production safety dataset is approved and no safety training has started**.
+Status (2026-11-29): specification retained; the owner has attested to dataset review, but independent human safety-label review and complete held-out evaluation evidence remain incomplete. Do not infer production readiness or start release training from the owner attestation alone.
 
 This curriculum defines two distinct training tracks. It does not replace runtime controls or the independent release review.
 
@@ -89,7 +89,7 @@ The training gate remains closed until the following are real and reviewed:
 1. first-party authored dataset files and source inventory;
 2. documented authorship and rights-holder role;
 3. explicit first-party origin attestation for the complete dataset;
-4. timestamped independent human safety-label review;
+4. timestamped human safety-label review with reviewer identity and scope recorded;
 5. privacy and quality review;
 6. deduplication and group-disjoint split report;
 7. dataset hashes and schema validation;
