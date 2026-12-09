@@ -8,6 +8,7 @@ from hf_space.hf_oauth_publisher import (
     OAuthPublishError,
     get_oauth_status,
     publish_space_file,
+    space_oauth_enabled,
 )
 
 
@@ -20,6 +21,16 @@ class HfOAuthPublisherTests(unittest.TestCase):
         )
         self.api = FakeHfApi()
         self.api_factory_calls = []
+
+    def test_oauth_controls_are_enabled_only_in_hugging_face_spaces(self):
+        self.assertFalse(space_oauth_enabled({}))
+        self.assertFalse(space_oauth_enabled({"SPACE_ID": SPACE_REPOSITORY}))
+        self.assertFalse(
+            space_oauth_enabled({"SYSTEM": "linux", "SPACE_ID": SPACE_REPOSITORY})
+        )
+        self.assertTrue(
+            space_oauth_enabled({"SYSTEM": "spaces", "SPACE_ID": SPACE_REPOSITORY})
+        )
 
     def api_factory(self, token):
         self.api_factory_calls.append(token)

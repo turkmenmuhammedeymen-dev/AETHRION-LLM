@@ -43,7 +43,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple "torch>=2.2"
-          python -m pip install "numpy>=1.24" "Pillow>=10" "fastapi>=0.110" "starlette>=0.46,<1.0" "cryptography>=42,<46" "httpx>=0.27" "uvicorn[standard]>=0.27" "pypdf>=5.0" "python-multipart>=0.0.9" "python-docx>=1.1" "lxml>=5.0,<6.2" "reportlab>=4.0" "gradio==5.49.1" "spaces==0.52.1" "huggingface-hub>=0.30,<1.0" "datasets>=3.0" pytest
+          python -m pip install "numpy>=1.24" "Pillow>=10" "fastapi>=0.115.2,<1.0" "starlette>=1.0.1,<2.0" "cryptography>=42,<46" "httpx>=0.27" "uvicorn[standard]>=0.27" "pypdf>=5.0" "python-multipart>=0.0.18,<1.0" "python-docx>=1.1" "lxml>=5.0,<6.2" "reportlab>=4.0" "gradio==6.16.0" "spaces==0.52.1" "huggingface-hub>=0.30,<1.0" "datasets>=3.0" pytest
           python -m pip install -e . --no-deps
           python -m pip check
       - name: Verify CI uses CPU-only PyTorch

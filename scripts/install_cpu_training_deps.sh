@@ -17,8 +17,8 @@ if [[ "$MODE" == "preflight" ]]; then
   python -m pip install "datasets>=3.0"
 else
   python -m pip install \
-    "fastapi>=0.110" \
-    "starlette>=0.46,<1.0" \
+    "fastapi>=0.115.2,<1.0" \
+    "starlette>=1.0.1,<2.0" \
     "cryptography>=42,<46" \
     "httpx>=0.27" \
     "uvicorn[standard]>=0.27" \
@@ -28,7 +28,7 @@ else
     "python-docx>=1.1" \
     "lxml>=5.0,<6.2" \
     "reportlab>=4.0" \
-    "gradio==5.49.1" \
+    "gradio==6.16.0" \
     "spaces==0.52.1" \
     "huggingface-hub>=0.30,<1.0" \
     "datasets>=3.0" \

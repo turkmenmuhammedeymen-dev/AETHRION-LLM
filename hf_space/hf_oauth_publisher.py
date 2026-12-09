@@ -1,3 +1,4 @@
+import os
 import re
 from collections.abc import Mapping
 
@@ -14,6 +15,11 @@ _PR_URL = re.compile(
 
 class OAuthPublishError(ValueError):
     pass
+
+
+def space_oauth_enabled(environ=None):
+    env = os.environ if environ is None else environ
+    return env.get("SYSTEM") == "spaces" and bool(str(env.get("SPACE_ID", "")).strip())
 
 
 def _create_hf_api(token):

@@ -14,7 +14,12 @@ from aethrion.workspace_agent import MAX_ARCHIVE_BYTES, ProjectWorkspaceAgent, W
 from aethrion.zerogpu_preflight import run_zero_gpu_preflight
 from aethrion.space_auth import space_auth_required
 from aethrion.space_training import render_training_readiness
-from hf_oauth_publisher import OAuthPublishError, get_oauth_status, publish_space_file
+from hf_oauth_publisher import (
+    OAuthPublishError,
+    get_oauth_status,
+    publish_space_file,
+    space_oauth_enabled,
+)
 
 def _resolve_space_auth(environ=None):
     env = os.environ if environ is None else environ
@@ -707,29 +712,29 @@ def propose_hf_space_file(
 
 with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.themes.Soft()) as demo:
     gr.Markdown("# AETHRION-LLM\n### Intelligence Without Limits")
-    gr.Markdown("#### Hugging Face repository access")
-    gr.LoginButton()
-    gr.LogoutButton()
-    oauth_status = gr.Markdown("OAuth session has not been checked.")
-    demo.load(hf_oauth_status, inputs=None, outputs=oauth_status)
-    gr.Markdown("Upload a reviewed file to open a pull request. Direct writes to the default branch are disabled.")
-    hf_file = gr.File(label="Reviewed file", type="binary")
-    hf_target = gr.Dropdown(
-        choices=["app.py", "README.md", "requirements.txt"],
-        value="app.py",
-        label="Allowed Space path",
-    )
-    hf_message = gr.Textbox(
-        label="Commit message",
-        value="Propose reviewed AETHRION Space update",
-        max_lines=1,
-    )
-    hf_result = gr.Markdown()
-    gr.Button("Create Hugging Face pull request").click(
-        propose_hf_space_file,
-        inputs=[hf_file, hf_target, hf_message],
-        outputs=hf_result,
-    )
+    if space_oauth_enabled():
+        gr.Markdown("#### Hugging Face repository access")
+        gr.LoginButton()
+        oauth_status = gr.Markdown("OAuth session has not been checked.")
+        demo.load(hf_oauth_status, inputs=None, outputs=oauth_status)
+        gr.Markdown("Upload a reviewed file to open a pull request. Direct writes to the default branch are disabled.")
+        hf_file = gr.File(label="Reviewed file", type="binary")
+        hf_target = gr.Dropdown(
+            choices=["app.py", "README.md", "requirements.txt"],
+            value="app.py",
+            label="Allowed Space path",
+        )
+        hf_message = gr.Textbox(
+            label="Commit message",
+            value="Propose reviewed AETHRION Space update",
+            max_lines=1,
+        )
+        hf_result = gr.Markdown()
+        gr.Button("Create Hugging Face pull request").click(
+            propose_hf_space_file,
+            inputs=[hf_file, hf_target, hf_message],
+            outputs=hf_result,
+        )
     _zero_gpu_registration = gr.Button(visible=False, interactive=False)
     _zero_gpu_registration.click(
         fn=_zerogpu_registration_noop,
