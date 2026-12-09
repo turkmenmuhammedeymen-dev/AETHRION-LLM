@@ -28,6 +28,18 @@ def released_models() -> set[str]:
     return {k for k, v in (manifest.get("models") or {}).items() if isinstance(v, dict) and v.get("status") == "released"}
 
 
+def sale_status(plans: dict | None) -> tuple[bool, str]:
+    """Satış kapısı: hesap sistemi ve TÜM limitlerin sunucuda uygulanması şart (fail-closed)."""
+    enf = (plans or {}).get("enforcement") or {}
+    if not enf.get("accounts"):
+        return False, "Satış kapalı: bu uygulamada kullanıcı hesabı sistemi henüz yok."
+    wanted = {k for pl in (plans or {}).get("plans", []) for k in (pl.get("limits") or {})}
+    missing = sorted(wanted - set(enf.get("enforced_limits") or []))
+    if missing:
+        return False, "Satış kapalı: şu limitler sunucuda henüz uygulanmıyor: " + ", ".join(missing)
+    return True, ""
+
+
 def render_packages(plans: dict | None, released: set[str], username: str | None) -> str:
     if not plans or not plans.get("plans"):
         return "Paket bilgisi şu an yüklenemedi."
@@ -37,6 +49,9 @@ def render_packages(plans: dict | None, released: set[str], username: str | None
     else:
         lines.append(f"Bir paket seçmek için önce giriş yapmalısın: [{LOGIN_URL}]({LOGIN_URL})")
     lines.append("")
+    open_, why = sale_status(plans)
+    if not open_:
+        lines += [f"> **{why}** Paketler hazır, satış güvenilir kota uygulaması tamamlanınca açılacak.", ""]
     for plan in plans["plans"]:
         badge = " · **En popüler**" if plan.get("popular") else ""
         lines.append(f"### {plan.get('label')} — {plan.get('price_label') or 'Fiyat yakında'}{badge}")
@@ -53,9 +68,12 @@ def render_packages(plans: dict | None, released: set[str], username: str | None
     return "\n".join(lines)
 
 
-def choose_plan(plan_id: str | None, username: str | None) -> str:
+def choose_plan(plan_id: str | None, username: str | None, plans: dict | None = None) -> str:
     if not plan_id:
         return "Bir paket seç."
+    open_, why = sale_status(plans if plans is not None else load_plans())
+    if not open_:
+        return why
     if not username:
         return f"Önce giriş yapmalısın: {LOGIN_URL}"
     return "Ödeme sistemi bu uygulamada henüz etkin değil. Etkinleştiğinde buradan satın alabileceksin."
