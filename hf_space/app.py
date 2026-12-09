@@ -5,6 +5,7 @@ import gradio as gr
 import uvicorn
 from fastapi import HTTPException
 from aethrion.api import app as api_app, build_router, get_native_model_statuses, _require_safety_allow_http, _require_safety_allow_chunks_http
+from aethrion.packages import load_plans, released_models, render_packages, choose_plan
 from aethrion.connect import ConnectorPrincipal, Operation, OAuthManager, ConnectStore, build_connect_service, IMAPSMTPAdapter
 from aethrion.email_agent import EmailAgent, AETHRIONModelUnavailable
 from aethrion.document_tools import create_document, extract_document_text, replace_document_text
@@ -734,6 +735,19 @@ with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.them
                     experimental_chat, type="messages",
                     chatbot=gr.Chatbot(type="messages", height=420),
                 )
+        with gr.Tab("Packages"):
+            def _packages_view(request: gr.Request):
+                return render_packages(load_plans(), released_models(), getattr(request, "username", None))
+
+            def _packages_choose(plan_id, request: gr.Request):
+                return choose_plan(plan_id, getattr(request, "username", None))
+
+            _plan_ids = [p["id"] for p in (load_plans() or {}).get("plans", [])] or ["free"]
+            packages_md = gr.Markdown(render_packages(load_plans(), released_models(), None))
+            plan_pick = gr.Radio(_plan_ids, value=_plan_ids[0], label="Paket")
+            plan_msg = gr.Markdown()
+            gr.Button("Paketi seç / yükselt").click(_packages_choose, inputs=[plan_pick], outputs=plan_msg)
+            gr.Button("Paketleri yenile").click(_packages_view, inputs=[], outputs=packages_md)
         with gr.Tab("Code & Project"):
             p=gr.Textbox(lines=4,label="Code task");o=gr.Code(label="Generated code")
             gr.Button("Generate").click(code,inputs=p,outputs=o)
