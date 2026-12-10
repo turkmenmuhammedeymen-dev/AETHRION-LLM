@@ -1,15 +1,15 @@
 import hashlib
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 
+from aethrion.specialist_data import SpecialistDataError, validate_specialist_dataset
 from aethrion.specialist_prepare import PreparationError, _split, prepare_text_dataset
 from aethrion.tokenizer import ByteBPETokenizer
-from aethrion.specialist_data import validate_specialist_dataset, SpecialistDataError
 
 
 class SpecialistPreparationTests(unittest.TestCase):
@@ -30,6 +30,7 @@ class SpecialistPreparationTests(unittest.TestCase):
             self.assertTrue(Path(result["dataset"]).is_file())
             self.assertTrue(Path(result["tokenizer"]).is_file())
             manifest = json.loads(Path(result["manifest"]).read_text(encoding="utf-8"))
+            self.assertEqual(manifest["governance"]["approval_status"], "pending")
             self.assertFalse(manifest["training_allowed"])
             self.assertFalse(manifest["owner_approval"])
             self.assertFalse(manifest["sources"][0]["allow_training"])
@@ -77,29 +78,11 @@ class SpecialistPreparationTests(unittest.TestCase):
                 for group_id, split in zip(arrays["group_id"].tolist(), arrays["split"].tolist()):
                     group_splits.setdefault(group_id, split)
                     self.assertEqual(group_splits[group_id], split)
-                manifest["training_allowed"] = True
-                manifest["owner_approval"] = True
-                manifest["privacy_reviewed"] = True
-                manifest["governance"] = {
-                    "schema": "aethrion-human-review-v1",
-                    "model_id": "chat",
-                    "approval_status": "approved",
-                    "author_role": "unit-test author",
-                    "authorship_attested": True,
-            "first_party_origin_attested": True,
-                    "rights_holder_role": "unit-test rights holder",
-                    "rights_attested": True,
-                    "source_rights_reviewed": True,
-                    "privacy_reviewed": True,
-                    "quality_reviewed": True,
-                    "reviewer_role": "unit-test reviewer",
-                    "reviewed_at": "2026-01-01T00:00:00Z",
-                    "evidence_uri": "unit-test://human-review",
-                }
-                manifest["sources"][0]["allow_training"] = True
-                manifest["sources"][0]["privacy_reviewed"] = True
-                Path(result["manifest"]).write_text(json.dumps(manifest), encoding="utf-8")
-                validated = validate_specialist_dataset(result["manifest"])
+                self.assertFalse(manifest["training_allowed"])
+                self.assertFalse(manifest["owner_approval"])
+                validated = validate_specialist_dataset(
+                    result["manifest"], require_training_approval=False
+                )
                 self.assertEqual(validated["model_id"], "chat")
                 self.assertGreater(validated["split_counts"]["train"], 0)
 

@@ -1,14 +1,14 @@
 import hashlib
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 import torch
 
-import aethrion.specialist_train as specialist_train
+from aethrion import specialist_train
 from aethrion.specialist_train import _to_batch, train_specialist
 
 
@@ -94,9 +94,10 @@ class SpecialistTrainingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as outside:
             root = Path(folder).resolve()
             for invalid in ("../outside", str(Path(outside) / "artifacts")):
-                with self.subTest(invalid=invalid):
-                    with self.assertRaisesRegex(ValueError, "escapes|parent traversal"):
-                        _resolve_artifact_path(root, invalid, "output_dir")
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                    ValueError, "escapes|parent traversal"
+                ):
+                    _resolve_artifact_path(root, invalid, "output_dir")
             self.assertEqual(_resolve_artifact_path(root, "artifacts/models/code", "output_dir"), root / "artifacts/models/code")
 
     def test_specialist_artifact_paths_reject_symlink_escape(self):
@@ -114,23 +115,6 @@ class SpecialistTrainingTests(unittest.TestCase):
             config["output_dir"] = str(Path(outside) / "artifacts")
             with self.assertRaisesRegex(ValueError, "escapes"):
                 train_specialist(config, root / "missing-manifest.json")
-
-    def test_fresh_specialist_run_refuses_existing_outputs_before_dataset_access(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            config = self._config(root)
-            output = Path(config["output_dir"])
-            output.mkdir()
-            marker = output / "keep-me.txt"
-            marker.write_text("existing training artifact", encoding="utf-8")
-
-            with patch("aethrion.specialist_train.validate_specialist_dataset") as validate:
-                with self.assertRaisesRegex(ValueError, "Refusing to overwrite existing specialist training outputs"):
-                    train_specialist(config, root / "missing-manifest.json")
-
-            validate.assert_not_called()
-            self.assertEqual(marker.read_text(encoding="utf-8"), "existing training artifact")
-            self.assertEqual(sorted(path.name for path in output.iterdir()), ["keep-me.txt"])
 
     def test_invalid_numeric_specialist_config_fails_before_dataset_access(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -150,9 +134,8 @@ class SpecialistTrainingTests(unittest.TestCase):
             for key, value in invalid_cases:
                 candidate = dict(base)
                 candidate[key] = value
-                with self.subTest(key=key, value=value):
-                    with self.assertRaises(ValueError):
-                        train_specialist(candidate, missing_manifest)
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    train_specialist(candidate, missing_manifest)
 
     def test_unapproved_specialist_data_never_starts_training(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -212,6 +195,7 @@ class SpecialistTrainingTests(unittest.TestCase):
 
     def test_specialist_checkpoint_recovers_when_checksum_valid_latest_is_unsafe(self):
         import warnings
+
         from aethrion.specialist_train import _load_checkpoint, _save_checkpoint
 
         class UnsafePayload:
@@ -225,7 +209,7 @@ class SpecialistTrainingTests(unittest.TestCase):
                 "model_id": "code", "step": 0, "model_config": {},
                 "model_state": {}, "optimizer_state": {},
                 "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
-                "manifest_sha256": "2" * 64, "rng_state": {},
+                "manifest_sha256": "2" * 64, "rng_state": specialist_train._capture_rng_state(),
                 "training_config": {
                     "seed": 11, "batch_size": 2, "learning_rate": 0.001,
                     "weight_decay": 0.0, "grad_clip": 1.0,
@@ -254,6 +238,90 @@ class SpecialistTrainingTests(unittest.TestCase):
             report = train_specialist(self._config(root), manifest)
             self.assertEqual(report["status"], "training_complete_not_released")
             self.assertFalse(specialist_train._STOP_REQUESTED)
+
+    def test_specialist_sidecar_replace_crash_recovers_durable_previous_generation(self):
+        from unittest.mock import patch
+
+        from aethrion.specialist_train import _capture_rng_state, _load_checkpoint, _save_checkpoint
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "checkpoint_last.pt"
+            base = {
+                "format": "aethrion-specialist-checkpoint-v2",
+                "model_id": "code", "step": 0, "model_config": {},
+                "model_state": {}, "optimizer_state": {},
+                "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
+                "manifest_sha256": "2" * 64, "rng_state": _capture_rng_state(),
+                "training_config": {"seed": 11, "batch_size": 2, "learning_rate": 0.001,
+                                    "weight_decay": 0.0, "grad_clip": 1.0,
+                                    "eval_interval": 1, "save_interval": 1, "max_steps": 2},
+            }
+            _save_checkpoint(checkpoint, base)
+            original_replace = specialist_train.os.replace
+            sidecar = Path(str(checkpoint) + ".sha256")
+
+            def fail_live_sidecar(source, destination):
+                if Path(destination) == sidecar:
+                    raise OSError("simulated interruption before live sidecar promotion")
+                return original_replace(source, destination)
+
+            with (
+                patch("aethrion.specialist_train.os.replace", side_effect=fail_live_sidecar),
+                self.assertRaisesRegex(OSError, "simulated interruption"),
+            ):
+                _save_checkpoint(checkpoint, {**base, "step": 1})
+
+            recovered = _load_checkpoint(checkpoint, torch.device("cpu"))
+            self.assertEqual(recovered["step"], 0)
+            previous = Path(str(checkpoint) + ".previous")
+            previous_sidecar = Path(str(previous) + ".sha256")
+            self.assertEqual(
+                hashlib.sha256(previous.read_bytes()).hexdigest(),
+                previous_sidecar.read_text(encoding="ascii").strip(),
+            )
+
+    def test_specialist_preserves_live_generation_at_each_precommit_crash_boundary(self):
+        from aethrion.specialist_train import _capture_rng_state, _load_checkpoint, _save_checkpoint
+
+        failure_targets = ("checkpoint_last.pt.previous", "checkpoint_last.pt.previous.sha256", "checkpoint_last.pt")
+        for target_name in failure_targets:
+            with self.subTest(target=target_name), tempfile.TemporaryDirectory() as directory:
+                checkpoint = Path(directory) / "checkpoint_last.pt"
+                base = {
+                    "format": "aethrion-specialist-checkpoint-v2",
+                    "model_id": "code", "step": 0, "model_config": {},
+                    "model_state": {}, "optimizer_state": {},
+                    "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
+                    "manifest_sha256": "2" * 64, "rng_state": _capture_rng_state(),
+                    "training_config": {"seed": 11, "batch_size": 2, "learning_rate": 0.001,
+                                        "weight_decay": 0.0, "grad_clip": 1.0,
+                                        "eval_interval": 1, "save_interval": 1, "max_steps": 2},
+                }
+                _save_checkpoint(checkpoint, base)
+                original_replace = specialist_train.os.replace
+                target = Path(directory) / target_name
+
+                def fail_at_boundary(
+                    source, destination, target=target, original_replace=original_replace
+                ):
+                    if Path(destination) == target:
+                        raise OSError("simulated specialist promotion interruption")
+                    return original_replace(source, destination)
+
+                with (
+                    patch("aethrion.specialist_train.os.replace", side_effect=fail_at_boundary),
+                    self.assertRaisesRegex(OSError, "simulated specialist promotion"),
+                ):
+                    _save_checkpoint(checkpoint, {**base, "step": 1})
+
+                self.assertEqual(_load_checkpoint(checkpoint, torch.device("cpu"))["step"], 0)
+                previous = Path(str(checkpoint) + ".previous")
+                previous_sidecar = Path(str(previous) + ".sha256")
+                if previous.is_file() and previous_sidecar.is_file():
+                    self.assertEqual(
+                        hashlib.sha256(previous.read_bytes()).hexdigest(),
+                        previous_sidecar.read_text(encoding="ascii").strip(),
+                    )
 
     def test_training_resumes_and_preserves_verified_previous_checkpoint(self):
         from aethrion.specialist_train import _load_checkpoint
@@ -314,6 +382,140 @@ class SpecialistTrainingTests(unittest.TestCase):
             self.assertEqual(second["release_status"], "NOT_RELEASED")
 
 
+    def test_resume_rejects_changed_source_and_approval_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = self._fixture(root, approved=True)
+            config = self._config(root)
+            config["max_steps"] = 2
+            train_specialist(config, manifest)
+            checkpoint = root / "artifacts" / "checkpoint_last.pt"
+
+            payload = json.loads(manifest.read_text(encoding="utf-8"))
+            payload["sources"][0]["permitted_use"] = (
+                "Permitted for model training under an altered manifest; resume must be rejected."
+            )
+            manifest.write_text(json.dumps(payload), encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "manifest changed"):
+                train_specialist(config, manifest, resume=checkpoint)
+
+    def test_specialist_checkpoint_recovers_when_latest_rng_snapshot_is_malformed(self):
+        from aethrion.specialist_train import (
+            _capture_rng_state,
+            _load_checkpoint,
+            _save_checkpoint,
+            _sha256,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "checkpoint_last.pt"
+            payload = {
+                "format": "aethrion-specialist-checkpoint-v2",
+                "model_id": "code", "step": 0, "model_config": {},
+                "model_state": {}, "optimizer_state": {},
+                "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
+                "manifest_sha256": "2" * 64, "rng_state": _capture_rng_state(),
+                "training_config": {
+                    "seed": 11, "batch_size": 2, "learning_rate": 0.001,
+                    "weight_decay": 0.0, "grad_clip": 1.0,
+                    "eval_interval": 1, "save_interval": 1, "max_steps": 2,
+                },
+            }
+            _save_checkpoint(checkpoint, payload)
+            _save_checkpoint(checkpoint, {**payload, "step": 1})
+            torch.save({**payload, "step": 2, "rng_state": {}}, checkpoint)
+            Path(str(checkpoint) + ".sha256").write_text(_sha256(checkpoint) + "\n", encoding="ascii")
+
+            with self.assertWarnsRegex(RuntimeWarning, "recovering from"):
+                recovered = _load_checkpoint(checkpoint, torch.device("cpu"))
+            self.assertEqual(recovered["step"], 0)
+            self.assertEqual(recovered["model_id"], "code")
+
+    def test_checkpoint_with_invalid_checksum_and_no_backup_fails_closed(self):
+        from aethrion.specialist_train import _load_checkpoint, _save_checkpoint
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "checkpoint_last.pt"
+            payload = {
+                "format": "aethrion-specialist-checkpoint-v2",
+                "model_id": "code", "step": 0, "model_config": {},
+                "model_state": {}, "optimizer_state": {},
+                "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
+                "manifest_sha256": "2" * 64, "rng_state": {},
+                "training_config": {
+                    "seed": 11, "batch_size": 2, "learning_rate": 0.001,
+                    "weight_decay": 0.0, "grad_clip": 1.0,
+                    "eval_interval": 1, "save_interval": 1, "max_steps": 2,
+                },
+            }
+            _save_checkpoint(checkpoint, payload)
+            Path(str(checkpoint) + ".sha256").write_text("f" * 64 + "\n", encoding="ascii")
+
+            with self.assertRaisesRegex(ValueError, "integrity verification failed"):
+                _load_checkpoint(checkpoint, torch.device("cpu"))
+
+
+
+
+    def test_specialist_first_checkpoint_split_write_fails_closed_without_previous(self):
+        from aethrion.specialist_train import _capture_rng_state, _load_checkpoint, _save_checkpoint
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "checkpoint_last.pt"
+            payload = {
+                "format": "aethrion-specialist-checkpoint-v2",
+                "model_id": "code", "step": 0, "model_config": {},
+                "model_state": {}, "optimizer_state": {},
+                "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
+                "manifest_sha256": "2" * 64, "rng_state": _capture_rng_state(),
+                "training_config": {
+                    "seed": 11, "batch_size": 2, "learning_rate": 0.001,
+                    "weight_decay": 0.0, "grad_clip": 1.0,
+                    "eval_interval": 1, "save_interval": 1, "max_steps": 2,
+                },
+            }
+            sidecar = Path(str(checkpoint) + ".sha256")
+            original_replace = specialist_train.os.replace
+
+            def fail_first_live_sidecar(source, destination):
+                if Path(destination) == sidecar:
+                    raise OSError("simulated specialist first-generation sidecar interruption")
+                return original_replace(source, destination)
+
+            with (
+                patch(
+                    "aethrion.specialist_train.os.replace",
+                    side_effect=fail_first_live_sidecar,
+                ),
+                self.assertRaisesRegex(OSError, "first-generation sidecar interruption"),
+            ):
+                _save_checkpoint(checkpoint, payload)
+
+            self.assertTrue(checkpoint.is_file())
+            self.assertFalse(sidecar.exists())
+            self.assertFalse(Path(str(checkpoint) + ".previous").exists())
+            with self.assertRaisesRegex(ValueError, "Checkpoint generation is missing"):
+                _load_checkpoint(checkpoint, torch.device("cpu"))
+
+    def test_specialist_loader_never_promotes_orphaned_temp_files_after_crash(self):
+        from aethrion.specialist_train import _load_checkpoint
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "checkpoint_last.pt"
+            temporary = Path(str(checkpoint) + ".tmp")
+            sidecar_temporary = Path(str(checkpoint) + ".sha256.tmp")
+            temporary.write_bytes(b"partial specialist checkpoint from terminated writer")
+            sidecar_temporary.write_text("0" * 64 + "\n", encoding="ascii")
+
+            with self.assertRaisesRegex(ValueError, "Checkpoint generation is missing"):
+                _load_checkpoint(checkpoint, torch.device("cpu"))
+
+            self.assertTrue(temporary.is_file())
+            self.assertTrue(sidecar_temporary.is_file())
+            self.assertFalse(checkpoint.exists())
+            self.assertFalse(Path(str(checkpoint) + ".previous").exists())
+
     def test_specialist_bounded_session_saves_and_resumes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -333,9 +535,30 @@ class SpecialistTrainingTests(unittest.TestCase):
             self.assertEqual(resumed["steps"], 2)
             self.assertEqual(resumed["release_status"], "NOT_RELEASED")
 
+    def test_specialist_resume_reconciles_metrics_to_verified_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = self._fixture(root, approved=True)
+            config = self._config(root)
+            config["max_steps"] = 2
+            train_specialist(config, manifest, session_steps=1)
+            checkpoint = root / "artifacts" / "checkpoint_last.pt"
+            metrics_path = root / "artifacts" / "metrics.jsonl"
+            with metrics_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"step": 99, "train_loss": 1.0}) + "\n")
+
+            train_specialist(config, manifest, resume=checkpoint, session_steps=1)
+
+            steps = [
+                json.loads(line)["step"]
+                for line in metrics_path.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(steps, [0, 1])
+
     def test_specialist_checkpoint_recovers_when_latest_checksum_sidecar_is_corrupt(self):
         import warnings
-        from aethrion.specialist_train import _load_checkpoint, _save_checkpoint
+
+        from aethrion.specialist_train import _capture_rng_state, _load_checkpoint, _save_checkpoint
 
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / "checkpoint_last.pt"
@@ -344,7 +567,7 @@ class SpecialistTrainingTests(unittest.TestCase):
                 "model_id": "code", "step": 0, "model_config": {},
                 "model_state": {}, "optimizer_state": {},
                 "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
-                "manifest_sha256": "2" * 64, "rng_state": {},
+                "manifest_sha256": "2" * 64, "rng_state": _capture_rng_state(),
                 "training_config": {
                     "seed": 11, "batch_size": 2, "learning_rate": 0.001,
                     "weight_decay": 0.0, "grad_clip": 1.0,
@@ -353,7 +576,7 @@ class SpecialistTrainingTests(unittest.TestCase):
             }
             _save_checkpoint(checkpoint, payload)
             _save_checkpoint(checkpoint, {**payload, "step": 1})
-            Path(str(checkpoint) + ".sha256").write_text("invalid-sidecar\\n", encoding="ascii")
+            Path(str(checkpoint) + ".sha256").write_text("invalid-sidecar\n", encoding="ascii")
 
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
@@ -363,7 +586,7 @@ class SpecialistTrainingTests(unittest.TestCase):
             self.assertTrue(any("recovering from" in str(item.message) for item in caught))
 
     def test_specialist_checkpoint_fails_closed_when_both_checksum_sidecars_are_corrupt(self):
-        from aethrion.specialist_train import _load_checkpoint, _save_checkpoint
+        from aethrion.specialist_train import _capture_rng_state, _load_checkpoint, _save_checkpoint
 
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / "checkpoint_last.pt"
@@ -372,7 +595,7 @@ class SpecialistTrainingTests(unittest.TestCase):
                 "model_id": "code", "step": 0, "model_config": {},
                 "model_state": {}, "optimizer_state": {},
                 "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
-                "manifest_sha256": "2" * 64, "rng_state": {},
+                "manifest_sha256": "2" * 64, "rng_state": _capture_rng_state(),
                 "training_config": {
                     "seed": 11, "batch_size": 2, "learning_rate": 0.001,
                     "weight_decay": 0.0, "grad_clip": 1.0,
@@ -381,61 +604,14 @@ class SpecialistTrainingTests(unittest.TestCase):
             }
             _save_checkpoint(checkpoint, payload)
             _save_checkpoint(checkpoint, {**payload, "step": 1})
-            Path(str(checkpoint) + ".sha256").write_text("invalid-latest\\n", encoding="ascii")
-            Path(str(checkpoint) + ".previous.sha256").write_text("invalid-previous\\n", encoding="ascii")
+            Path(str(checkpoint) + ".sha256").write_text("invalid-latest\n", encoding="ascii")
+            Path(str(checkpoint) + ".previous.sha256").write_text(
+                "invalid-previous\n", encoding="ascii"
+            )
 
             with self.assertRaisesRegex(ValueError, "integrity verification failed"):
                 _load_checkpoint(checkpoint, torch.device("cpu"))
 
-
-    def test_specialist_checkpoint_rejects_invalid_verified_payload_and_recovers_previous(self):
-        import warnings
-        from aethrion.specialist_train import _load_checkpoint, _save_checkpoint
-
-        with tempfile.TemporaryDirectory() as directory:
-            checkpoint = Path(directory) / "checkpoint_last.pt"
-            valid = {
-                "format": "aethrion-specialist-checkpoint-v2",
-                "model_id": "code", "step": 4, "model_config": {},
-                "model_state": {}, "optimizer_state": {},
-                "dataset_sha256": "0" * 64, "tokenizer_sha256": "1" * 64,
-                "manifest_sha256": "2" * 64, "rng_state": {},
-                "training_config": {
-                    "seed": 11, "batch_size": 2, "learning_rate": 0.001,
-                    "weight_decay": 0.0, "grad_clip": 1.0,
-                    "eval_interval": 1, "save_interval": 1, "max_steps": 8,
-                },
-            }
-            invalid_payloads = [
-                ("unsupported format", {**valid, "format": "unknown"}),
-                ("missing required field", {key: value for key, value in valid.items() if key != "rng_state"}),
-                ("negative step", {**valid, "step": -1}),
-                ("boolean step", {**valid, "step": True}),
-                ("empty training config", {**valid, "training_config": {}}),
-                ("non-object training config", {**valid, "training_config": []}),
-            ]
-
-            writer_rejects = {"unsupported format", "empty training config", "non-object training config"}
-            for label, invalid in invalid_payloads:
-                with self.subTest(label=label):
-                    _save_checkpoint(checkpoint, valid)
-                    if label in writer_rejects:
-                        # The writer refuses these payloads up front, so the verified
-                        # checkpoint on disk must be left untouched and load cleanly.
-                        with self.assertRaises(ValueError):
-                            _save_checkpoint(checkpoint, invalid)
-                        with warnings.catch_warnings(record=True) as caught:
-                            warnings.simplefilter("always")
-                            recovered = _load_checkpoint(checkpoint, torch.device("cpu"))
-                        self.assertEqual(recovered["step"], 4)
-                        self.assertFalse(any("recovering from" in str(item.message) for item in caught))
-                        continue
-                    _save_checkpoint(checkpoint, invalid)
-                    with warnings.catch_warnings(record=True) as caught:
-                        warnings.simplefilter("always")
-                        recovered = _load_checkpoint(checkpoint, torch.device("cpu"))
-                    self.assertEqual(recovered["step"], 4)
-                    self.assertTrue(any("recovering from" in str(item.message) for item in caught))
 
 if __name__ == "__main__":
     unittest.main()

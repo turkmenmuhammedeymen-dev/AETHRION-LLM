@@ -1,12 +1,16 @@
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-from aethrion.specialist_prepare_visual import VisualPreparationError, _resolve_asset, prepare_visual_dataset
+from aethrion.specialist_prepare_visual import (
+    VisualPreparationError,
+    _resolve_asset,
+    prepare_visual_dataset,
+)
 
 
 class VisualPreparationTests(unittest.TestCase):
@@ -39,9 +43,11 @@ class VisualPreparationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             for value in ("../outside.png", "https://example.org/image.png", r"C:\images\sample.png", r"folder\sample.png"):
-                with self.subTest(value=value):
-                    with self.assertRaises(VisualPreparationError):
-                        _resolve_asset(root, value, "sample")
+                with (
+                    self.subTest(value=value),
+                    self.assertRaises(VisualPreparationError),
+                ):
+                    _resolve_asset(root, value, "sample")
 
     def test_visual_asset_symlink_cannot_escape_source_root(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -68,6 +74,7 @@ class VisualPreparationTests(unittest.TestCase):
                     self.assertEqual(arrays["images"].dtype, np.uint8)
                     self.assertEqual(arrays["token_ids"].shape, (30, 128))
                 manifest = json.loads(Path(result["manifest"]).read_text(encoding="utf-8"))
+                self.assertEqual(manifest["governance"]["approval_status"], "pending")
                 self.assertFalse(manifest["training_allowed"])
                 self.assertTrue(all(not item["allow_training"] for item in manifest["sources"]))
 
