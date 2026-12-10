@@ -45,7 +45,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out the exact CI-verified source revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
       - name: Set up Python
@@ -79,7 +79,7 @@ jobs:
       MODEL_SELECTION: ${{ inputs.model || 'all-specialists' }}
     steps:
       - name: Check out the exact CI-verified source revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
       - name: Set up Python
