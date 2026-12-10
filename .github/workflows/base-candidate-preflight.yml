@@ -83,7 +83,7 @@ jobs:
           print(f"PRIVATE_CHAT_CANDIDATE_UPLOAD=PASS revision={chat_commit.oid}")
           PY
       - name: Upload candidate and audit manifest to GitHub Actions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: aethrion-base-chat-candidate-preflight
           path: data/processed/base_candidate/

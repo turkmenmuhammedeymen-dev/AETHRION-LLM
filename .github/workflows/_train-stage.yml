@@ -37,7 +37,7 @@ jobs:
           python -u ci/train_on_runner.py --steps 250 --max-rounds 200 --session-timeout 1500 \
             --deadline-minutes 335 --fresh-on-stale \
             --report "training-summary-stage-${{ inputs.stage }}.json" --models "${selected[@]}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: training-summary-stage-${{ inputs.stage }}

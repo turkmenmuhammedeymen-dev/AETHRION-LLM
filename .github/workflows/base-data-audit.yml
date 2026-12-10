@@ -55,7 +55,7 @@ jobs:
             --models code research safety vision image asr tts vocoder 3d document \
             > aethrion-specialist-preflight.txt 2>&1
       - name: Upload BASE, CHAT and CODE candidate audit artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: aethrion-base-chat-code-audit
           path: |
