@@ -31,9 +31,12 @@ def validate_training_report_binding(
     if not isinstance(report, dict) or report.get("model_id") != model_id:
         raise ValueError("training report model_id does not match the requested model")
     status = report.get("status")
+    reported_checkpoint_hash = report.get("checkpoint_sha256")
+    if reported_checkpoint_hash is not None and reported_checkpoint_hash != checkpoint_sha256:
+        raise ValueError("training report checkpoint SHA-256 does not match the current checkpoint")
     if status in {"training_complete_not_released", "instruction_tuning_complete_not_released"}:
-        if report.get("checkpoint_sha256") != checkpoint_sha256:
-            raise ValueError("completed training report checkpoint SHA-256 does not match the current checkpoint")
+        if reported_checkpoint_hash != checkpoint_sha256:
+            raise ValueError("completed training report is missing the current checkpoint SHA-256")
         if progress and progress.get("status") in {"running", "resuming", "interrupted"}:
             raise ValueError("completed training report conflicts with non-completed progress state")
         if model_id == "chat" and progress:
@@ -150,7 +153,7 @@ def main() -> int:
               f"learning={ev.get('evidence_of_learning')} task={ev.get('task_metrics')} gen={ev.get('code_generation')} base_task={ev.get('untrained_baseline_task_metrics')} err={r.get('error')}", flush=True)
         results.append(r)
     report = {"format": "aethrion-specialist-evaluation-v1", "released_models": [], "models": results,
-              "note": "Evaluation on held-out synthetic first-party data; not a release decision."}
+              "note": "Specialist evaluation uses held-out synthetic first-party data; CHAT receives artifact-binding checks only. This is not a release decision."}
     Path(a.output).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     return 0 if all(r["integrity_ok"] for r in results) else 1
 
