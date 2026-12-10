@@ -40,6 +40,56 @@ def _base_resume_training_config(cfg: dict, schedule_max_steps: int) -> dict:
     }
 
 
+def write_base_training_report(
+    output_dir: str | Path,
+    *,
+    status: str,
+    step: int,
+    data_hash: str,
+    split_hashes: dict[str, str],
+    tokenizer_hash: str,
+    tokenizer_provenance_hash: str,
+    checkpoint_hash: str | None,
+    model_config: dict,
+    metrics: dict,
+    device: str,
+    held_out_test_loss: float | None = None,
+) -> dict:
+    """Atomically bind BASE/CHAT progress to the exact checkpoint and data generation."""
+    allowed = {
+        "training_in_progress_not_released",
+        "training_interrupted_not_released",
+        "training_complete_not_released",
+    }
+    if status not in allowed:
+        raise ValueError("Invalid BASE training report status.")
+    if type(step) is not int or step < -1:
+        raise ValueError("BASE training report step must be an integer >= -1.")
+    if checkpoint_hash is not None and (
+        not isinstance(checkpoint_hash, str) or len(checkpoint_hash) != 64
+    ):
+        raise ValueError("BASE training report checkpoint hash must be a SHA-256 or None.")
+    report = {
+        "status": status,
+        "release_status": "NOT_RELEASED",
+        "model_id": "chat",
+        "step": step,
+        "dataset_sha256": data_hash,
+        "split_sha256": split_hashes,
+        "tokenizer_sha256": tokenizer_hash,
+        "tokenizer_provenance_sha256": tokenizer_provenance_hash,
+        "checkpoint_sha256": checkpoint_hash,
+        "model_config": model_config,
+        "metrics": metrics,
+        "device": device,
+        "note": "Independent instruction-following, factuality, multilingual and safety benchmarks are mandatory before release.",
+    }
+    if held_out_test_loss is not None:
+        report["held_out_test_loss"] = float(held_out_test_loss)
+    write_json_atomic(report, Path(output_dir) / "training_report.json")
+    return report
+
+
 def set_seed(seed: int) -> None:
     random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
     if torch.cuda.is_available(): torch.cuda.manual_seed_all(seed)
@@ -218,6 +268,16 @@ def main() -> None:
     output = Path(cfg["output_dir"]); output.mkdir(parents=True, exist_ok=True)
     metrics_path = output / "metrics.jsonl"
     progress_path = output / "progress.json"
+    last_metrics = {}
+    last_checkpoint_hash = None
+    # Replace any prior completion report immediately. A resumed or fresh run must
+    # never inherit a stale report that describes a different checkpoint.
+    write_base_training_report(
+        output, status="training_in_progress_not_released", step=start_step - 1,
+        data_hash=data_hash, split_hashes=split_hashes, tokenizer_hash=tokenizer_hash,
+        tokenizer_provenance_hash=tokenizer_provenance_hash, checkpoint_hash=None,
+        model_config=model.config_dict(), metrics=last_metrics, device=str(device),
+    )
     if args.resume:
         discarded = reconcile_metrics_jsonl(metrics_path, checkpoint_step)
         if discarded:
@@ -229,7 +289,6 @@ def main() -> None:
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         }, progress_path)
     started = time.perf_counter()
-    last_metrics = {}
     global _STOP_REQUESTED
     _STOP_REQUESTED = False
     for stop_signal in (signal.SIGINT, signal.SIGTERM):
@@ -264,7 +323,7 @@ def main() -> None:
             and (step - start_step + 1) >= args.session_steps
             and step < cfg["max_steps"] - 1
         )
-        if step % cfg["eval_interval"] == 0 or session_limit_reached or _STOP_REQUESTED:
+        if step % cfg["eval_interval"] == 0 or step == cfg["max_steps"] - 1 or session_limit_reached or _STOP_REQUESTED:
             last_metrics = estimate_loss(model, train_data, val_data, cfg, device)
             elapsed = max(time.perf_counter() - started, 1e-9)
             tokens_processed = (step + 1) * cfg["batch_size"] * cfg["block_size"] * cfg["gradient_accumulation_steps"]
@@ -311,6 +370,13 @@ def main() -> None:
             }
             target = output / "checkpoint_last.pt"
             checksum = save_checkpoint(payload, target)
+            last_checkpoint_hash = checksum
+            write_base_training_report(
+                output, status="training_in_progress_not_released", step=step,
+                data_hash=data_hash, split_hashes=split_hashes, tokenizer_hash=tokenizer_hash,
+                tokenizer_provenance_hash=tokenizer_provenance_hash, checkpoint_hash=checksum,
+                model_config=model.config_dict(), metrics=last_metrics, device=str(device),
+            )
             print(f"Checkpoint saved at step {step} | sha256={checksum}", flush=True)
 
         if _STOP_REQUESTED or session_limit_reached:
@@ -323,6 +389,13 @@ def main() -> None:
                 "timestamp_utc": datetime.now(timezone.utc).isoformat(),
                 **last_metrics,
             }, progress_path)
+            write_base_training_report(
+                output, status="training_interrupted_not_released", step=step,
+                data_hash=data_hash, split_hashes=split_hashes, tokenizer_hash=tokenizer_hash,
+                tokenizer_provenance_hash=tokenizer_provenance_hash,
+                checkpoint_hash=last_checkpoint_hash, model_config=model.config_dict(),
+                metrics=last_metrics, device=str(device),
+            )
             print("Training safely paused after checkpoint save. Resume with --resume.", flush=True)
             interrupted = True
             break
@@ -343,22 +416,13 @@ def main() -> None:
         checkpoint_path = output / "checkpoint_last.pt"
         if not checkpoint_path.is_file():
             raise RuntimeError("Completed BASE training has no final checkpoint.")
-        write_json_atomic({
-            "status": "training_complete_not_released",
-            "release_status": "NOT_RELEASED",
-            "model_id": "chat",
-            "step": final_step,
-            "dataset_sha256": data_hash,
-            "split_sha256": split_hashes,
-            "tokenizer_sha256": tokenizer_hash,
-            "tokenizer_provenance_sha256": tokenizer_provenance_hash,
-            "checkpoint_sha256": sha256_file(checkpoint_path),
-            "model_config": model.config_dict(),
-            "metrics": last_metrics,
-            "held_out_test_loss": test_metrics["val"],
-            "device": str(device),
-            "note": "Independent instruction-following, factuality, multilingual and safety benchmarks are mandatory before release."
-        }, output / "training_report.json")
+        write_base_training_report(
+            output, status="training_complete_not_released", step=final_step,
+            data_hash=data_hash, split_hashes=split_hashes, tokenizer_hash=tokenizer_hash,
+            tokenizer_provenance_hash=tokenizer_provenance_hash,
+            checkpoint_hash=sha256_file(checkpoint_path), model_config=model.config_dict(),
+            metrics=last_metrics, device=str(device), held_out_test_loss=test_metrics["val"],
+        )
         print("Training finished. Evaluate instruction-following and safety on independent held-out datasets before release.")
 
 def validate_base_training_config(cfg: dict) -> None:
