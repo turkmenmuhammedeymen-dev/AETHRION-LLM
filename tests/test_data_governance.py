@@ -96,3 +96,54 @@ class DatasetGovernanceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenLicensePathwayTests(unittest.TestCase):
+    def record(self, **over):
+        from aethrion.data_governance import OPEN_SCHEMA, OWNER_AUTHORIZATION_URI
+        base = {
+            "schema": OPEN_SCHEMA, "model_id": "base", "approval_status": "approved",
+            "owner_authorization_uri": OWNER_AUTHORIZATION_URI, "human_review_performed": False,
+            "automated_checks": {k: True for k in (
+                "license_allowlist_verified", "revision_pinned", "content_hash_recorded",
+                "deduplicated", "privacy_filtered", "split_source_disjoint")},
+            "attribution_file": "ATTRIBUTION.md", "generated_at": "2026-12-11T12:00:00+00:00",
+            "sources": [{"source_id": "trwiki", "uri": "https://huggingface.co/datasets/wikimedia/wikipedia",
+                         "license": "CC-BY-SA-4.0", "revision": "b04c8d1", "sha256": "a" * 64,
+                         "attribution": "Wikipedia contributors"}],
+        }
+        base.update(over)
+        return base
+
+    def test_valid_open_record_passes_without_claiming_human_review(self):
+        from aethrion.data_governance import validate_governance_record
+        rec = self.record()
+        self.assertIs(validate_governance_record(rec, model_id="base"), rec)
+        self.assertIs(rec["human_review_performed"], False)
+
+    def test_blocks_non_allowlisted_license_and_missing_evidence(self):
+        from aethrion.data_governance import GovernanceError, validate_governance_record
+        bad_sources = [
+            {"license": "CC-BY-NC-4.0"}, {"license": "Proprietary"}, {"sha256": "xyz"},
+            {"uri": "http://insecure.example/x"}, {"revision": ""},
+        ]
+        for patch in bad_sources:
+            rec = self.record()
+            rec["sources"][0].update(patch)
+            with self.assertRaises(GovernanceError, msg=str(patch)):
+                validate_governance_record(rec, model_id="base")
+
+    def test_blocks_audio_safety_failed_checks_and_wrong_authorization(self):
+        from aethrion.data_governance import GovernanceError, validate_governance_record
+        for model in ("asr", "tts", "vocoder", "safety"):
+            with self.assertRaises(GovernanceError):
+                validate_governance_record(self.record(model_id=model), model_id=model)
+        rec = self.record(); rec["automated_checks"]["privacy_filtered"] = False
+        with self.assertRaises(GovernanceError):
+            validate_governance_record(rec, model_id="base")
+        with self.assertRaises(GovernanceError):
+            validate_governance_record(self.record(owner_authorization_uri="https://evil.example/x"), model_id="base")
+        with self.assertRaises(GovernanceError):
+            validate_governance_record(self.record(approval_status="pending"), model_id="base")
+        with self.assertRaises(GovernanceError):
+            validate_governance_record(self.record(), model_id="chat")  # model_id mismatch

@@ -10,7 +10,9 @@ from urllib.parse import urlparse, urlsplit
 
 import numpy as np
 
-from aethrion.data_governance import GovernanceError, validate_governance_record
+from aethrion.data_governance import (
+    GovernanceError, OPEN_LICENSES, is_open_license_record, validate_governance_record,
+)
 
 FORMAT = "aethrion-specialist-dataset-v1"
 MODEL_MODALITIES = {
@@ -384,7 +386,12 @@ def validate_specialist_dataset(
             raise SpecialistDataError(
                 "Training blocked: source permitted_use excludes model training or must explicitly allow training."
             )
-        if source_uri_scheme in REMOTE_SOURCE_SCHEMES:
+        open_license_source = (
+            is_open_license_record(payload.get("governance"))
+            and source_uri_scheme == "https"
+            and license_name in OPEN_LICENSES
+        )
+        if source_uri_scheme in REMOTE_SOURCE_SCHEMES and not open_license_source:
             raise SpecialistDataError(
                 "Training blocked: remote third-party source URIs are disabled; "
                 "specialist training requires first-party owner-authored local sources."
