@@ -20,9 +20,28 @@ The GitHub Actions repository secrets used by deployment/training are `HF_TOKEN`
 
 ## Data governance and training
 
-Only use material you own, public-domain material, or sources whose terms and rights explicitly permit the intended machine-learning training use. Preserve source URLs, licenses, attribution, provenance and SHA-256 hashes. Review privacy and consent; speech datasets require speaker-consent evidence. Dataset-level license labels do not automatically clear embedded third-party web pages, recordings, images, code repositories or 3D assets.
+AETHRION's current data policy permits only first-party, owner-authored
+material. Do not download, prepare, or train on third-party datasets, including
+public-domain or openly licensed corpora. For each owner-authored source,
+preserve documented authorship, rights-holder role, provenance and SHA-256
+hashes. Review privacy and quality; speech data additionally requires explicit
+speaker consent for the intended model objective. Automated checks validate
+recorded evidence but do not make legal or consent decisions.
 
-Keep raw data, prepared corpora, NPZ datasets, tokenizers, checkpoints and private evaluation material outside Git unless a separately reviewed release policy explicitly permits publication. Each specialist manifest is independently checked for first-party origin, rights, privacy, quality and safety evidence. The current pilot datasets are not approved for training: see [the 2026-11-25 dataset governance reconciliation](docs/review/DATASET_RECONCILIATION_2026-11-25.md). The BASE corpus gate remains closed until its prepared corpus, tokenizer and provenance report are present. Automated checks validate recorded evidence; they do not make legal decisions.
+Keep raw data, prepared corpora, NPZ datasets, tokenizers, checkpoints and
+private evaluation material outside Git unless a separately reviewed release
+policy explicitly permits publication. Each specialist manifest is independently
+checked for first-party origin, rights, privacy, quality and safety evidence.
+The current pilot datasets are not approved for training; see
+[the 2026-11-25 dataset governance reconciliation](docs/review/DATASET_RECONCILIATION_2026-11-25.md).
+The BASE corpus gate remains closed until its prepared corpus, tokenizer and
+provenance report are present. The training gate must remain closed until each
+dataset and every required source review has been genuinely approved.
+
+Specialist test fixtures are explicitly marked test-only and are validated in
+schema/integrity mode without training approval; production preflight continues
+to require the full source-rights and human-approval checks. Automated checks
+validate recorded evidence; they do not make legal or consent decisions.
 
 BASE pretraining, instruction tuning and each specialist training stage have separate data and evaluation requirements. Training reports are not releases. Do not represent a smoke test or synthetic fixture as production training data.
 

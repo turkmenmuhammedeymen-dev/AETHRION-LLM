@@ -169,7 +169,7 @@ class TrainingUtilityTests(unittest.TestCase):
                 "source_id": "synthetic-test-fixture",
                 "path": "fixture.txt",
                 "license": "Synthetic test fixture",
-                "permitted_uses": "machine-learning training for unit-test fixture only",
+                "permitted_uses": "machine-learning training permitted for this unit-test fixture",
                 "allow_training": True
             }]}), encoding="utf-8")
             command = [
@@ -206,7 +206,7 @@ class TrainingUtilityTests(unittest.TestCase):
                     "source_id": f"synthetic-test-fixture-{source_index}",
                     "path": filename,
                     "license": "Synthetic test fixture",
-                    "permitted_uses": "machine-learning training for unit-test fixture only",
+                    "permitted_uses": "machine-learning training permitted for this unit-test fixture",
                     "allow_training": True,
                 })
             dataset_manifest = work / "dataset_manifest.json"

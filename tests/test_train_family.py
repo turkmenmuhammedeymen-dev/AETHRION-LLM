@@ -54,11 +54,104 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self._empty_repo(root)
-            with patch("aethrion.train_family.subprocess.run") as run:
+            with patch("aethrion.train_family._run_forwarding_stop_signals") as run:
                 report = run_family(root, execute=True)
             run.assert_not_called()
             self.assertEqual(report["blocked_count"], 11)
             self.assertFalse(report["training_started"])
+
+    def test_execute_preflights_entire_selection_before_starting_any_trainer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def fake_preflight(repo, model_id):
+                if model_id == "code":
+                    raise FamilyTrainingError("code dataset is not approved")
+                return {
+                    "model_id": model_id,
+                    "ready": True,
+                    "command": ["python", "-m", "aethrion.train"],
+                    "output_dir": "artifacts/models/chat",
+                }
+
+            with patch("aethrion.train_family.preflight_model", side_effect=fake_preflight), \
+                 patch("aethrion.train_family._run_forwarding_stop_signals") as run:
+                report = run_family(root, selected=["chat", "code"], execute=True)
+
+            run.assert_not_called()
+            self.assertFalse(report["training_started"])
+            self.assertFalse(report["family_preflight_passed"])
+            self.assertTrue(report["execution_blocked_by_family_preflight"])
+            self.assertEqual(report["models"][0]["status"], "not_started_family_preflight_blocked")
+            self.assertEqual(report["models"][1]["status"], "blocked")
+
+    def test_execute_starts_trainers_only_after_all_preflights_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            events = []
+
+            def fake_preflight(repo, model_id):
+                events.append(("preflight", model_id))
+                return {
+                    "model_id": model_id,
+                    "ready": True,
+                    "command": ["python", "-m", f"aethrion.train_{model_id}"],
+                    "output_dir": f"artifacts/models/{model_id}",
+                }
+
+            def fake_runner(command, cwd):
+                events.append(("trainer", command[-1]))
+                return type("Completed", (), {"returncode": 0})()
+
+            with patch("aethrion.train_family.preflight_model", side_effect=fake_preflight), \
+                 patch("aethrion.train_family._run_forwarding_stop_signals",
+                       side_effect=fake_runner) as run:
+                report = run_family(root, selected=["chat", "code"], execute=True)
+
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(events, [
+                ("preflight", "chat"),
+                ("preflight", "code"),
+                ("trainer", "aethrion.train_chat"),
+                ("trainer", "aethrion.train_code"),
+            ])
+            self.assertTrue(report["family_preflight_passed"])
+            self.assertEqual(report["model_count"], 2)
+            self.assertEqual(report["released_count"], 0)
+            self.assertTrue(report["training_started"])
+
+    def test_trainer_launch_os_error_is_reported_as_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def fake_preflight(repo, model_id):
+                return {
+                    "model_id": model_id,
+                    "ready": True,
+                    "command": ["missing-python", "-m", f"aethrion.train_{model_id}"],
+                    "output_dir": f"artifacts/models/{model_id}",
+                }
+
+            def fake_runner(command, cwd):
+                if command[-1] == "aethrion.train_chat":
+                    raise FileNotFoundError("missing interpreter")
+                return type("Completed", (), {"returncode": 1})()
+
+            with patch("aethrion.train_family.preflight_model", side_effect=fake_preflight), \
+                 patch("aethrion.train_family._run_forwarding_stop_signals",
+                       side_effect=fake_runner) as run:
+                report = run_family(root, selected=["chat", "code"], execute=True)
+
+            self.assertEqual(run.call_count, 2)
+            self.assertTrue(report["training_started"])
+            self.assertEqual(report["model_count"], 2)
+            self.assertEqual(report["blocked_count"], 1)
+            self.assertEqual(report["ready_count"], 1)
+            self.assertTrue(report["family_preflight_passed"])
+            self.assertEqual(report["models"][0]["status"], "blocked")
+            self.assertEqual(report["models"][0]["failure_stage"], "trainer_launch")
+            self.assertIn("missing interpreter", report["models"][0]["reason"])
+            self.assertEqual(report["models"][1]["status"], "training_failed_not_released")
 
     def test_one_blocked_model_prevents_partial_family_training(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -72,7 +165,7 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             with (
                 patch("aethrion.train_family.preflight_model",
                       side_effect=[ready_plan, FamilyTrainingError("code data not approved")]) as preflight,
-                patch("aethrion.train_family.subprocess.run") as run,
+                patch("aethrion.train_family._run_forwarding_stop_signals") as run,
             ):
                 report = run_family(tmp, selected=["chat", "code"], execute=True)
             self.assertEqual(preflight.call_count, 2)
@@ -95,7 +188,7 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
 
     def test_explicit_empty_selection_is_rejected_instead_of_running_all_models(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with patch("aethrion.train_family.subprocess.run") as run:
+            with patch("aethrion.train_family._run_forwarding_stop_signals") as run:
                 with self.assertRaisesRegex(FamilyTrainingError, "empty model selection"):
                     run_family(tmp, selected=[], execute=True)
             run.assert_not_called()
@@ -213,7 +306,8 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             failed_process = type("Completed", (), {"returncode": 1})()
             with (
                 patch("aethrion.train_family.preflight_model", return_value=ready_plan),
-                patch("aethrion.train_family.subprocess.run", return_value=failed_process),
+                patch("aethrion.train_family._run_forwarding_stop_signals",
+                      return_value=failed_process),
             ):
                 report = run_family(tmp, selected=["code"], execute=True)
             self.assertEqual(report["models"][0]["status"], "training_failed_not_released")

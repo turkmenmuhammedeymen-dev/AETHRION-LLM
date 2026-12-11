@@ -35,6 +35,14 @@ A green `build-and-test` job proves the unit tests and the Space runtime smoke t
 
 Do not edit the separate Vizyon2027 product website/repository as part of this process. The Hugging Face Space named above is the AETHRION-LLM deployment target.
 
+The global corpus gate remains `training_allowed: false`. Every third-party
+dataset candidate is prohibited for download, preparation and training under
+the current first-party-only policy. Only newly authored first-party material
+may be considered, and only after documented authorship, rights-holder role,
+provenance, privacy, quality and human review. This policy does not create
+data, establish speaker consent or authorize accepting provider terms. Do not
+bypass these gates.
+
 ## ZeroGPU diagnostics
 
 The Space's **Check ZeroGPU hardware** button invokes a short GPU-decorated diagnostic. It reports whether CUDA is visible during that request, the device name and reported memory. It does not load a model, download a dataset, change hardware settings or start training.

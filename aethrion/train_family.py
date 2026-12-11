@@ -199,7 +199,7 @@ def run_family(
     python_executable: str | None = None,
     session_steps: int | None = None,
 ) -> dict[str, Any]:
-    """Preflight or sequentially execute every selected, fully approved model."""
+    """Preflight every selected model before starting any training process."""
     repo = Path(root).resolve()
     if session_steps is not None and (type(session_steps) is not int or session_steps < 1):
         raise FamilyTrainingError("session_steps must be a positive integer.")
@@ -227,8 +227,8 @@ def run_family(
     if unknown:
         raise FamilyTrainingError("Unknown model IDs: " + ", ".join(unknown))
 
-    rows: list[dict[str, Any]] = []
     plans: list[dict[str, Any] | None] = []
+    rows: list[dict[str, Any]] = []
     # Phase 1: validate every selected model before starting any trainer.
     # This prevents a partially approved family request from training a subset
     # merely because its blocked member appears later in the list.
@@ -260,7 +260,7 @@ def run_family(
                 row["status"] = "not_started_family_preflight_blocked"
                 row["reason"] = "At least one selected model failed preflight; no model was started."
     elif execute:
-        # Phase 2: all selected models are ready; now execute in the requested order.
+        # Phase 2: start trainers only after every selected model passes preflight.
         for row, plan in zip(rows, plans):
             assert plan is not None
             try:
@@ -269,9 +269,12 @@ def run_family(
                     repo / plan["output_dir"], row["model_id"], int(completed.returncode)
                 )
                 row["returncode"] = int(completed.returncode)
-            except Exception as exc:
-                row["status"] = "training_launch_failed_not_released"
+            except OSError as exc:
+                row["ready"] = False
+                row["status"] = "blocked"
+                row["failure_stage"] = "trainer_launch"
                 row["reason"] = f"{type(exc).__name__}: {exc}"
+                row["training_started"] = False
 
     started = execute and any(
         row.get("status") in {
@@ -303,6 +306,7 @@ def run_family(
         "released_count": 0,
         "execute_requested": bool(execute),
         "execution_blocked_by_family_preflight": bool(execute and family_preflight_blocked),
+        "family_preflight_passed": not family_preflight_blocked,
         "models": rows,
         "note": (
             "A successful training process is not a release. Independent held-out "

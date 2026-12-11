@@ -1,8 +1,8 @@
 import hashlib
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -60,9 +60,9 @@ class SpecialistDataApprovalTests(unittest.TestCase):
                 "source_uri": "unit-test://synthetic-fixture",
                 "source_path": "source.txt",
                 "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
-                "license": "CC0-1.0",
-                "permitted_use": "Training permitted under CC0-1.0; evaluation is also permitted for this synthetic test fixture",
-                "evidence_uri": "https://example.invalid/license-fixture",
+                "license": "CC0-1.0" if approved else "SYNTHETIC_UNIT_TEST_FIXTURE",
+                "permitted_use": "Unit-test training only; not for production use" if approved else "Unit tests only; no production training",
+                "evidence_uri": "https://example.invalid/license-fixture" if approved else "unit-test://license-fixture",
                 "allow_training": approved,
                 "privacy_reviewed": approved,
             }],
@@ -74,9 +74,8 @@ class SpecialistDataApprovalTests(unittest.TestCase):
     def test_training_array_integrity_rejects_non_finite_float_values(self):
         from aethrion.specialist_data import _validate_array_integrity
         for value in (np.nan, np.inf, -np.inf):
-            with self.subTest(value=value):
-                with self.assertRaisesRegex(SpecialistDataError, "NaN or infinite"):
-                    _validate_array_integrity({"images": np.asarray([[value]], dtype=np.float32)}, 1)
+            with self.subTest(value=value), self.assertRaisesRegex(SpecialistDataError, "NaN or infinite"):
+                _validate_array_integrity({"images": np.asarray([[value]], dtype=np.float32)}, 1)
 
     def test_training_array_integrity_rejects_misaligned_and_non_numeric_arrays(self):
         from aethrion.specialist_data import _validate_array_integrity
@@ -99,6 +98,77 @@ class SpecialistDataApprovalTests(unittest.TestCase):
             self.assertEqual(result["sample_count"], 6)
             self.assertEqual(result["split_counts"], {"train": 2, "validation": 2, "test": 2})
 
+    def test_synthetic_fixture_integrity_mode_does_not_require_training_approval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest, payload = self._fixture(Path(directory), approved=False)
+            source = manifest.parent / "source.jsonl"
+            source.write_text(
+                json.dumps({
+                    "id": "fixture",
+                    "text": "synthetic placeholder",
+                    "synthetic_fixture": True,
+                    "production_training_approved": False,
+                }) + "\n",
+                encoding="utf-8",
+            )
+            payload["sources"][0]["source_path"] = source.name
+            payload["sources"][0]["sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+            manifest.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertFalse(payload["training_allowed"])
+            self.assertFalse(payload["privacy_reviewed"])
+            result = validate_specialist_dataset(manifest, require_training_approval=False)
+            self.assertEqual(result["model_id"], "code")
+            self.assertEqual(result["sample_count"], 6)
+            self.assertEqual(result["split_counts"], {"train": 2, "validation": 2, "test": 2})
+
+    def test_pending_source_license_blocks_training(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest, payload = self._fixture(Path(directory), approved=True)
+            payload["sources"][0]["license"] = "PENDING_HUMAN_REVIEW"
+            manifest.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaisesRegex(SpecialistDataError, "license is unknown"):
+                validate_specialist_dataset(manifest)
+
+    def test_evaluation_only_source_permission_blocks_training(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest, payload = self._fixture(Path(directory), approved=True)
+            payload["sources"][0]["permitted_use"] = "Evaluation only"
+            manifest.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaisesRegex(SpecialistDataError, "excludes model training"):
+                validate_specialist_dataset(manifest)
+
+    def test_negative_training_permission_blocks_training(self):
+        denied_terms = (
+            "Not for training; evaluation only",
+            "Training is not authorized",
+            "Not authorized to train machine-learning models",
+            "Model development is prohibited",
+            "Without permission for training",
+            "Training is not approved",
+            "Training permission was denied",
+            "Training approval was not granted",
+            "Testing only",
+        )
+        for permitted_use in denied_terms:
+            with self.subTest(permitted_use=permitted_use), tempfile.TemporaryDirectory() as directory:
+                manifest, payload = self._fixture(Path(directory), approved=True)
+                payload["sources"][0]["permitted_use"] = permitted_use
+                manifest.write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaisesRegex(SpecialistDataError, "excludes model training"):
+                    validate_specialist_dataset(manifest)
+
+    def test_non_https_or_credential_bearing_source_evidence_blocks_training(self):
+        evidence_uris = (
+            "http://example.invalid/license",
+            "https://user:password@example.invalid/license",
+        )
+        for evidence_uri in evidence_uris:
+            with self.subTest(evidence_uri=evidence_uri), tempfile.TemporaryDirectory() as directory:
+                manifest, payload = self._fixture(Path(directory), approved=True)
+                payload["sources"][0]["evidence_uri"] = evidence_uri
+                manifest.write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaisesRegex(SpecialistDataError, "evidence must be an HTTPS URL"):
+                    validate_specialist_dataset(manifest)
 
     def test_explicit_synthetic_jsonl_source_cannot_be_promoted(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -396,14 +466,13 @@ class SpecialistDataApprovalTests(unittest.TestCase):
             "Not a production training corpus",
             "Not permitted for training",
         ):
-            with self.subTest(permitted_use=permitted_use):
-                with tempfile.TemporaryDirectory() as directory:
-                    root = Path(directory)
-                    manifest, payload = self._fixture(root, approved=True)
-                    payload["sources"][0]["permitted_use"] = permitted_use
-                    manifest.write_text(json.dumps(payload), encoding="utf-8")
-                    with self.assertRaisesRegex(SpecialistDataError, "must explicitly allow training"):
-                        validate_specialist_dataset(manifest)
+            with self.subTest(permitted_use=permitted_use), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                manifest, payload = self._fixture(root, approved=True)
+                payload["sources"][0]["permitted_use"] = permitted_use
+                manifest.write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaisesRegex(SpecialistDataError, "must explicitly allow training"):
+                    validate_specialist_dataset(manifest)
 
     def test_specialist_sources_reject_test_only_license_labels(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -420,14 +489,13 @@ class SpecialistDataApprovalTests(unittest.TestCase):
             "http://example.invalid/license",
             "https://user:password@example.invalid/license",
         ):
-            with self.subTest(evidence_uri=evidence_uri):
-                with tempfile.TemporaryDirectory() as directory:
-                    root = Path(directory)
-                    manifest, payload = self._fixture(root, approved=True)
-                    payload["sources"][0]["evidence_uri"] = evidence_uri
-                    manifest.write_text(json.dumps(payload), encoding="utf-8")
-                    with self.assertRaisesRegex(SpecialistDataError, "evidence must be an HTTPS URL"):
-                        validate_specialist_dataset(manifest)
+            with self.subTest(evidence_uri=evidence_uri), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                manifest, payload = self._fixture(root, approved=True)
+                payload["sources"][0]["evidence_uri"] = evidence_uri
+                manifest.write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaisesRegex(SpecialistDataError, "evidence must be an HTTPS URL"):
+                    validate_specialist_dataset(manifest)
 
     def test_specialist_sources_reject_remote_third_party_source_uris(self):
         for source_uri in (
@@ -435,14 +503,13 @@ class SpecialistDataApprovalTests(unittest.TestCase):
             "git+https://example.invalid/external-dataset.git",
             "s3://external-bucket/dataset",
         ):
-            with self.subTest(source_uri=source_uri):
-                with tempfile.TemporaryDirectory() as directory:
-                    root = Path(directory)
-                    manifest, payload = self._fixture(root, approved=True)
-                    payload["sources"][0]["source_uri"] = source_uri
-                    manifest.write_text(json.dumps(payload), encoding="utf-8")
-                    with self.assertRaisesRegex(SpecialistDataError, "remote third-party source URIs are disabled"):
-                        validate_specialist_dataset(manifest)
+            with self.subTest(source_uri=source_uri), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                manifest, payload = self._fixture(root, approved=True)
+                payload["sources"][0]["source_uri"] = source_uri
+                manifest.write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaisesRegex(SpecialistDataError, "remote third-party source URIs are disabled"):
+                    validate_specialist_dataset(manifest)
 
 
     def test_all_specialist_templates_are_explicitly_non_executable_and_fail_closed(self):
