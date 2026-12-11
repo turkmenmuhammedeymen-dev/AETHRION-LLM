@@ -41,7 +41,7 @@ class DispatchRequest(BaseModel):
     options:dict[str,Any]=Field(default_factory=dict)
 
 class AssistantRequest(BaseModel):
-    \"\"\"Automatic native routing request; callers never choose a provider.\"\"\"
+    # Automatic native routing request; callers never choose a provider.
     prompt:str=Field(min_length=1,max_length=12000)
     capability:str|None=None
 class FileRequest(BaseModel):
