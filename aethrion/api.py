@@ -729,6 +729,7 @@ def connect_providers():
             {"id": "gmail", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
             {"id": "outlook", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
             {"id": "google_calendar", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
+            {"id": "outlook_calendar", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
             {"id": "google_drive", "oauth_supported": True, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
             {"id": "imap_smtp", "oauth_supported": False, "adapter_installed": True, "execution_ready": True, "live_account_tested": False},
         ]
@@ -828,7 +829,7 @@ def connect_imap_smtp_connect(
 @app.get("/connect/connections")
 def connect_connections(principal: ConnectorPrincipal = Depends(_connect_principal)):
     store = _connect_store()
-    providers = ("gmail", "outlook", "google_calendar", "google_drive", "imap_smtp")
+    providers = ("gmail", "outlook", "google_calendar", "outlook_calendar", "google_drive", "imap_smtp")
     return {
         "connections": [
             {"provider": provider, "connected": store.get_credential(principal.user_id, provider, "oauth") is not None}
@@ -1009,7 +1010,7 @@ def connect_status():
         "service": "AETHRION CONNECT",
         "status": "provider_adapters_ready" if configured else "configuration_required",
         "available_providers": available,
-        "oauth_providers": ["gmail", "outlook", "google_calendar", "google_drive"],
+        "oauth_providers": ["gmail", "outlook", "google_calendar", "outlook_calendar", "google_drive"],
         "planned_providers": [],
         "provider_execution_enabled": configured,
         "note": "Google/Microsoft and IMAP/SMTP adapters plus the authenticated Space management UI are installed; live account verification, large-file streaming and inbound email webhooks remain pending.",

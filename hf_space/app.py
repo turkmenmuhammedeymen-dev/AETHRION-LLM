@@ -855,7 +855,7 @@ with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.them
                 connect_refresh.click(connect_status_ui, outputs=connect_status)
                 with gr.Row():
                     oauth_provider = gr.Dropdown(
-                        ["gmail", "outlook", "google_calendar", "google_drive"],
+                        ["gmail", "outlook", "google_calendar", "outlook_calendar", "google_drive"],
                         value="gmail", label="OAuth provider",
                     )
                     oauth_start = gr.Button("Start account connection")
@@ -880,7 +880,7 @@ with gr.Blocks(title="AETHRION-LLM · Intelligence Without Limits",theme=gr.them
                 gr.Markdown("#### Model-specific permissions")
                 with gr.Row():
                     grant_provider = gr.Dropdown(
-                        ["gmail", "outlook", "google_calendar", "google_drive", "imap_smtp"],
+                        ["gmail", "outlook", "google_calendar", "outlook_calendar", "google_drive", "imap_smtp"],
                         value="gmail", label="Provider",
                     )
                     grant_actor = gr.Dropdown(

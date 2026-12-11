@@ -13,20 +13,22 @@ Configure these in the deployment secret manager (for Hugging Face Spaces: Space
 - AETHRION_EMAIL_AGENT_OWN_ADDRESSES: comma-separated verified sender mailbox addresses used by EMAIL_AGENT.
 - Google OAuth: AETHRION_GOOGLE_CLIENT_ID, AETHRION_GOOGLE_CLIENT_SECRET.
 - Google redirect URIs: AETHRION_GOOGLE_GMAIL_REDIRECT_URI, AETHRION_GOOGLE_CALENDAR_REDIRECT_URI, AETHRION_GOOGLE_DRIVE_REDIRECT_URI.
-- Microsoft OAuth: AETHRION_MICROSOFT_CLIENT_ID, AETHRION_MICROSOFT_CLIENT_SECRET, AETHRION_MICROSOFT_OUTLOOK_REDIRECT_URI.
+- Microsoft OAuth: AETHRION_MICROSOFT_CLIENT_ID, AETHRION_MICROSOFT_CLIENT_SECRET, AETHRION_MICROSOFT_OUTLOOK_REDIRECT_URI, AETHRION_MICROSOFT_OUTLOOK_CALENDAR_REDIRECT_URI.
 
 Each redirect URI must be HTTPS in production and end in the exact provider callback path:
 - /connect/oauth/callback/gmail
 - /connect/oauth/callback/google_calendar
 - /connect/oauth/callback/google_drive
 - /connect/oauth/callback/outlook
+- /connect/oauth/callback/outlook_calendar
 
 ## Provider coverage
 
 | Provider | Authentication | Implemented actions | Remaining limitations |
 |---|---|---|---|
 | Gmail | Google OAuth PKCE (read, compose, send and modify scopes) | list messages, read thread, draft, send/reply, labels, trash | Live account test and inbound push subscription |
-| Outlook | Microsoft OAuth PKCE | list/read, draft, send/reply, modify read/category state, delete | Live account test, calendar and attachments |
+| Outlook | Microsoft OAuth PKCE | list/read, draft, send/reply, modify read/category state, delete | Live account test and attachments |
+| Outlook Calendar | Microsoft OAuth PKCE (Calendars.ReadWrite, no mail scope) | list (ISO time filters), create, update, delete events | Live account test, recurring-event UX, attendee responses |
 | Google Calendar | Google OAuth PKCE | list, create, update, delete events | Live account test and recurring-event UX |
 | Google Drive | Google OAuth PKCE | list, metadata, folders, upload/download up to 32 KB per request, delete | Large-file streaming and live account test |
 | Generic IMAP/SMTP | Encrypted provider-issued app password | verify connection, list/read, draft, send, mark read, mark delete | Only IMAP TLS 993 and SMTP TLS 465/STARTTLS 587; no OAuth2/XOAUTH2 |
