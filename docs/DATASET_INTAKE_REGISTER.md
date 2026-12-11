@@ -158,3 +158,18 @@ The pinned card documents corpus and original_id fields and warns that upstream 
 **Human-side decisions required after the evidence packet is assembled:** obtain written rights/permission evidence where applicable; decide whether CC BY-SA obligations are acceptable for the intended model weights/adapters and distribution; review personal/sensitive data and platform/user-generated content; document any required consent or legal basis; and record a named adult/qualified reviewer, date, scope and decision.
 
 **Status unchanged:** no source is approved for training. Cosmos, Turkish Raw Text Cleaned and every BellaTurca component remain quarantined/pending. No data was downloaded for training, no training was started, and no manifest or approval flag was changed by this pass.
+
+
+### Reproducible read-only full-corpus inventory utility
+
+A read-only scanner is included at [scripts/audit_dataset_lineage.py](../scripts/audit_dataset_lineage.py). It is designed to:
+- stream the pinned Cosmos split and aggregate normalized URL-host counts;
+- stream the pinned Turkish Raw Text JSONL shards and aggregate row counts by the corpus label;
+- write only aggregate metadata (no source text, no training files, no approval flags).
+
+Run it in an environment with Python plus the packages datasets, huggingface_hub and requests installed:
+- Cosmos only: `python scripts/audit_dataset_lineage.py --target cosmos`
+- Turkish Raw Text only: `python scripts/audit_dataset_lineage.py --target raw`
+- Both: `python scripts/audit_dataset_lineage.py --target all`
+
+The default output is `reports/dataset_lineage/lineage_summary.json`. A full scan may transfer substantial public dataset data (Cosmos is listed as 22.8 GB and the Raw Text repository as 25.2 GB); do not run it on a metered connection or without sufficient storage/network allowance. The script itself streams and stores only aggregate output, but network transfer still occurs. Review the resulting host/label inventory before mapping upstream terms. This scan is not a license or privacy approval.
