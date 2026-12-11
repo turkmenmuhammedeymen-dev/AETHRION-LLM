@@ -59,6 +59,6 @@
     "safety_reviewed": false,
     "owner_statement": "Project owner explicitly states all dataset materials were reviewed and verified and authorizes AETHRION development/training; see linked attestation."
   },
-  "dataset_status": "owner_reviewed_awaiting_technical_preflight",
+  "dataset_status": "pending_independent_human_review",
   "safety_reviewed": false
 }
