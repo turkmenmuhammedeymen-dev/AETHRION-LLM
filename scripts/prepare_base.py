@@ -68,7 +68,10 @@ def build(force: bool = False) -> dict:
                                 encoding="utf-8")
         sources.append({"path": name, "source_id": f"aethrion-base-{index:04d}",
                         "license": "Project-owned original text (owner self-attestation)",
-                        "permitted_uses": "AI model training (AETHRION BASE/CHAT) and evaluation",
+                        "permitted_uses": (
+                            "AI model training permitted by project owner self-attestation "
+                            "(AETHRION BASE/CHAT) and evaluation"
+                        ),
                         "allow_training": True})
     (RAW / "sources.json").write_text(json.dumps({
         "format": "aethrion-source-manifest-v1", "model": "base", "dataset_id": "aethrion-base-candidate-v1",
