@@ -1,5 +1,7 @@
+import sys
 import unittest
 
+from ci import release_models as rm
 from ci.release_models import validate_independent_safety_review
 
 
@@ -57,3 +59,9 @@ class IndependentSafetyReviewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_missing_decisions_file_fails_with_actionable_message(tmp_path, monkeypatch, capsys):
+    missing = tmp_path / "decisions.json"
+    monkeypatch.setattr(sys, "argv", ["release_models.py", "--decisions", str(missing)])
+    assert rm.main() == 2
+    assert "Release decisions file not found" in capsys.readouterr().err
