@@ -3999,7 +3999,7 @@
     },
     "automatic_approval": false
   },
-  "dataset_status": "owner_reviewed_awaiting_technical_preflight",
+  "dataset_status": "pending_independent_human_review",
   "governance": {
     "schema": "aethrion-human-review-v1",
     "model_id": "vision",
