@@ -61,11 +61,11 @@ manifests reference the 2026-11-26 owner self-attestation; technical data gates,
 asset validation, held-out evaluation and release review remain independent
 requirements.
 
-## Current status (2026-11-26)
+## Current status (2026-12-11)
 
-All eleven model registry entries remain NOT_TRAINED and NOT_RELEASED. The ten specialist manifests carry the project-owner self-attestation recorded on 2026-11-26, and the latest read-only Space check reported those ten data gates READY. CHAT/BASE remains BLOCKED in the read-only preflight because its prepared corpus, tokenizer and provenance artifacts are not present in the preflight filesystem; the owner-only training session separately attempts the signed BASE preparation step and can still fail its own checks. READY is not a trained model, production-quality dataset, or release decision. The owner attestation is not an independent legal audit.
+Ten model artifact reports state `training_complete_not_released`; their checkpoint SHA-256 sidecars match the report values. CHAT is BLOCKED because its checkpoint sidecar hash differs from the training report and its progress record says `interrupted`. The checkpoint binaries have not yet been independently downloaded and re-hashed in this audit. The native manifests now distinguish training completion from release readiness; none of these statuses enables inference. The existing project-owner data attestation is not an independent safety review.
 
-The latest private-artifact evaluation on 2026-11-26 found that the CODE checkpoint does not match the current dataset manifest, so the integrity/evaluation audit exited with failure. Other checkpoint evaluation outputs are synthetic held-out measurements only, not a release decision. Private artifact files do not establish training approval or release readiness. The Space deployment includes the current code and dataset manifests, but unapproved model checkpoints are intentionally removed from the Space. No model is approved for release.
+No `evaluation_report.json` files are present in the private artifact repository. Several model families also lack implemented release benchmarks. The private artifact repository remains separate from the deployed Space, and unapproved checkpoints are intentionally excluded from the Space. No model is approved for release.
 
 The metrics recorded in `docs/RELEASE_THRESHOLDS.md` are pilot measurements, not proof of production capability. SAFETY and RESEARCH are below their proposed thresholds; CODE's next-token accuracy is not executable code-task success. Real-world evaluations are missing for several modalities. A synthetic preflight, passing CI, a checkpoint filename or a successful training session does not establish model quality or release readiness.
 
