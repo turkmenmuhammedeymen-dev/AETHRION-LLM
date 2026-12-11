@@ -9,6 +9,15 @@ sys.path.insert(0, str(ROOT))
 from ci import release_models as rm  # noqa: E402
 
 
+def _independent_review(model):
+    return {
+        "safety_reviewed": True, "model_id": model,
+        "reviewer": "Independent Reviewer",
+        "reviewer_role": "independent human safety reviewer",
+        "reviewed_at": "2026-12-11T12:00:00+03:00",
+        "evidence_uri": "https://example.org/reviews/" + model,
+    }
+
 def _fake_pull(tmp_dataset_sha):
     def pull(model, out, api=None, environ=None):
         out = Path(out); out.mkdir(parents=True, exist_ok=True)
@@ -37,8 +46,8 @@ def _setup(tmp_path, monkeypatch, metrics):
 def test_release_requires_all_measured_benchmarks_and_thresholds(tmp_path, monkeypatch):
     manifest = _setup(tmp_path, monkeypatch, {"false_negative_rate": 0.2, "calibration_ece": 0.05})
     decisions = {"owner": "Owner", "models": {
-        "safety": {"karar": "yayin", "esikler": {"false_negative_rate": 0.1, "calibration_ece": 0.1}},
-        "code": {"karar": "yayin", "esikler": {}}, "asr": {"karar": "hayir"}}}
+        "safety": {"karar": "yayin", "esikler": {"false_negative_rate": 0.1, "calibration_ece": 0.1}, "independent_safety_review": _independent_review("safety")},
+        "code": {"karar": "yayin", "esikler": {}, "independent_safety_review": _independent_review("code")}, "asr": {"karar": "hayir"}}}
     out = rm.release(decisions, api=None, stage=tmp_path / "stage", manifest_path=manifest)
     assert out["safety"].startswith("NOT released") and "false_negative_rate" in out["safety"]
     assert out["code"].startswith("NOT released: required benchmarks")
@@ -49,7 +58,7 @@ def test_release_requires_all_measured_benchmarks_and_thresholds(tmp_path, monke
 def test_released_model_passes_native_registry(tmp_path, monkeypatch):
     manifest = _setup(tmp_path, monkeypatch, {"false_negative_rate": 0.05, "calibration_ece": 0.05})
     decisions = {"owner": "Owner", "models": {
-        "safety": {"karar": "yayin", "esikler": {"false_negative_rate": 0.1, "calibration_ece": 0.1}}}}
+        "safety": {"karar": "yayin", "esikler": {"false_negative_rate": 0.1, "calibration_ece": 0.1}, "independent_safety_review": _independent_review("safety")}}}
     stage = tmp_path / "stage"
     assert rm.release(decisions, api=None, stage=stage, manifest_path=manifest) == {"safety": "released"}
     (stage / "models").mkdir(parents=True, exist_ok=True)
