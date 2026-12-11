@@ -122,6 +122,7 @@ def main(argv=None) -> dict:
     import numpy as np
     import torch
     from aethrion.checkpoint import load_checkpoint, save_checkpoint
+    from aethrion.train import capture_rng_state
     from aethrion.model import AETHRIONLM, ModelConfig
 
     ap = argparse.ArgumentParser()
@@ -221,6 +222,7 @@ def main(argv=None) -> dict:
         payload = {
             "format_version": 4, "step": step, "model": model.state_dict(), "optimizer": opt.state_dict(),
             "model_config": model.config_dict(), "tokenizer_sha256": sha256_file(tok_path),
+            "scaler": {}, "rng_state": capture_rng_state(),
             "data_sha256": manifest["governance"]["sources"][0]["sha256"],
             "split_sha256": {k.removesuffix(".txt"): v for k, v in manifest["files"].items() if k.endswith(".txt")},
             "training_config": {"preset": args.preset, "max_steps": max_steps, **{k: v for k, v in p.items()}},
