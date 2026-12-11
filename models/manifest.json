@@ -14,11 +14,10 @@
       },
       "checkpoint": "artifacts/models/chat/checkpoint_last.pt",
       "tokenizer": "artifacts/models/chat/tokenizer.json",
-      "status": "training_complete_not_released",
+      "status": "blocked",
       "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/chat/checkpoint_last.pt",
       "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/chat/training_report.json",
       "training_steps": 2999,
-      "checkpoint_sha256": "5a864df7c78381f845788f114da8822ee0f0e5631c84dd23e2a1653950c56b92",
       "dataset_sha256": "02dd9c13b0278b591b5591e792a4b1c705f96872fab26db2285022cf6561f237",
       "tokenizer_sha256": "5534cf1b0de0e4df1c7d7db77de1fb8d9924a4479945a4e9f77824f8051ac984"
     },
