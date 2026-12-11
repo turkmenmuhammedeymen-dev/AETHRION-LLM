@@ -9,7 +9,7 @@ Auth: `Authorization: Bearer <AETHRION_API_TOKEN>` (401 without it, 503 if the s
 | Method | Path | Purpose |
 | - | - | - |
 | GET | `/health` | Liveness (no auth) |
-| GET | `/v1/models` | Model ids with `available` and `status` (`ready` / `not_trained`) |
+| GET | `/v1/models` | Model ids with `available` and `status` (`ready`, `training_complete_not_released`, `blocked`, or `not_trained`) |
 | POST | `/v1/chat/completions` | Text models: `aethrion-chat`, `-code`, `-research`, `-safety` |
 
 Model ids: `aethrion-chat|code|research|document|safety|vision|image|3d|asr|tts`.

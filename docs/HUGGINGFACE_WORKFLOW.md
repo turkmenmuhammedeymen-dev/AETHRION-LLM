@@ -51,7 +51,7 @@ The **Run 11-model ZeroGPU preflight** button exercises model architectures with
 
 ## Training data and model release gates
 
-The repository currently defines eleven independent native model entries. Their architectures and training/evaluation scaffolding are not trained weights. The verified manifests currently mark all eleven entries `not_trained`; the base corpus manifest keeps `training_allowed: false` and `first_party_origin_attested: false`.
+The repository currently defines eleven independent native model entries. The private artifact repository contains ten training-complete-but-unreleased reports and one CHAT artifact with an integrity discrepancy. The manifests distinguish these states without enabling inference. No evaluation reports or released checkpoints are present.
 
 Training requires real, appropriately authorized data and completed provenance, rights, privacy, quality, deduplication, split-integrity and relevant consent reviews. Audio datasets require speaker consent; SAFE data requires separate human safety review. Do not treat blank templates, generated examples, synthetic preflight tensors or candidate-source lists as an approved production corpus.
 

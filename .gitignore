@@ -23,3 +23,6 @@ artifacts/models/
 artifacts/
 release_stage/
 codespaces-run-*/
+
+# Owner-authored release decisions contain approval metadata; keep them local.
+/release/decisions.json

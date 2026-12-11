@@ -82,14 +82,22 @@ class ContinuousTrainingRecoveryContractTests(unittest.TestCase):
             train._STOP_REQUESTED = False
             specialist_train._STOP_REQUESTED = False
 
-    def test_all_eleven_production_model_statuses_remain_not_trained(self):
+    def test_training_completion_is_distinguished_from_release_readiness(self):
         root = Path(__file__).resolve().parents[1]
         manifest = json.loads((root / "models" / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(manifest["models"]), 11)
-        self.assertEqual(
-            {entry.get("status") for entry in manifest["models"].values()},
-            {"not_trained"},
-        )
+        models = manifest["models"]
+        statuses = {name: entry.get("status") for name, entry in models.items()}
+        self.assertEqual(len(models), 11)
+        self.assertEqual(sum(status == "training_complete_not_released" for status in statuses.values()), 10)
+        self.assertEqual(statuses["chat"], "blocked")
+        self.assertNotIn("trained", statuses.values())
+        for name, entry in models.items():
+            if entry["status"] == "training_complete_not_released":
+                self.assertGreater(entry["training_steps"], 0, name)
+                self.assertTrue(entry["checkpoint_sha256"], name)
+                self.assertTrue(entry["dataset_sha256"], name)
+                self.assertTrue(entry["checkpoint_uri"], name)
+                self.assertTrue(entry["training_report_uri"], name)
 
 
     def test_real_sigterm_delivery_in_child_process_saves_checkpoint(self):

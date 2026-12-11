@@ -38,6 +38,36 @@ class NativeModelRegistryTests(unittest.TestCase):
             with self.assertRaises(NativeModelUnavailable):
                 registry.resolve("chat")
 
+    def test_completed_but_unreleased_model_status_is_preserved_and_not_resolvable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_manifest(root, {
+                "architecture": "aethrion.model:AETHRIONLM",
+                "model_config": {"vocab_size": 256},
+                "checkpoint": "artifacts/models/chat/checkpoint_last.pt",
+                "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/chat/checkpoint_last.pt",
+                "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/chat/training_report.json",
+                "training_steps": 2999,
+                "checkpoint_sha256": "a" * 64,
+                "dataset_sha256": "b" * 64,
+                "status": "training_complete_not_released",
+            })
+            registry = NativeModelRegistry(root)
+            self.assertEqual(registry.status("chat"), "training_complete_not_released")
+            with self.assertRaises(NativeModelUnavailable):
+                registry.resolve("chat")
+
+    def test_completed_but_unreleased_model_requires_artifact_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_manifest(root, {
+                "architecture": "aethrion.model:AETHRIONLM",
+                "model_config": {"vocab_size": 256},
+                "status": "training_complete_not_released",
+            })
+            with self.assertRaisesRegex(NativeModelError, "checkpoint URI"):
+                NativeModelRegistry(root)
+
     def test_valid_local_artifacts_resolve_after_hash_verification(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -60,7 +90,11 @@ class NativeModelRegistryTests(unittest.TestCase):
                     "quality_gate_passed": True,
                     "safety_gate_passed": True,
                     "human_reviewed": True,
+                    "independent_safety_review_attested": True,
                     "reviewer": "unit-test-reviewer",
+                    "reviewer_role": "independent human safety reviewer",
+                    "safety_review_evidence_uri": "https://example.org/review/chat",
+                    "owner_release_decision": {"owner": "project-owner", "decided_at": "2026-11-17T15:00:00Z"},
                     "reviewed_at": "2026-11-17T15:00:00Z",
                     "approval_evidence_path": "models/review.txt",
                     "approval_evidence_sha256": hashlib.sha256(
@@ -111,11 +145,19 @@ class NativeModelRegistryTests(unittest.TestCase):
 
             evaluation_path = models / "evaluation.json"
             evaluation_payload = json.loads(evaluation_path.read_text(encoding="utf-8"))
+            evaluation_payload["reviewer"] = "Project Owner"
+            evaluation_payload["owner_release_decision"]["owner"] = "Project Owner"
+            evaluation_path.write_text(json.dumps(evaluation_payload), encoding="utf-8")
+            entry["evaluation_report_sha256"] = hashlib.sha256(evaluation_path.read_bytes()).hexdigest()
+            write_manifest(root, entry)
+            with self.assertRaisesRegex(NativeModelUnavailable, "cannot be the independent safety reviewer"):
+                NativeModelRegistry(root).resolve("chat")
+
+            evaluation_payload["reviewer"] = "unit-test-reviewer"
+            evaluation_payload["owner_release_decision"]["owner"] = "project-owner"
             evaluation_payload["checkpoint_sha256"] = "f" * 64
             evaluation_path.write_text(json.dumps(evaluation_payload), encoding="utf-8")
-            entry["evaluation_report_sha256"] = hashlib.sha256(
-                evaluation_path.read_bytes()
-            ).hexdigest()
+            entry["evaluation_report_sha256"] = hashlib.sha256(evaluation_path.read_bytes()).hexdigest()
             write_manifest(root, entry)
             with self.assertRaises(NativeModelIntegrityError):
                 NativeModelRegistry(root).resolve("chat")
