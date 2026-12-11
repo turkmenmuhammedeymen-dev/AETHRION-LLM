@@ -84,6 +84,8 @@ def build_report(input_path: str | Path, require_all_models: bool = True) -> dic
         "missing_models": missing,
         "input_errors": errors,
         "complete_coverage": not missing and not errors,
+        "required_all_models": require_all_models,
+        "coverage_requirement_met": (not require_all_models or not missing) and not errors,
         "warning": (
             "Exact-match is only a generic diagnostic. It is not a substitute for "
             "task-specific metrics, held-out data, human review, or independent evaluation."
@@ -106,7 +108,7 @@ def main() -> int:
     print(json.dumps({"output": str(target), "complete_coverage": report["complete_coverage"],
                       "missing_models": report["missing_models"], "input_errors": len(report["input_errors"])},
                      ensure_ascii=False))
-    return 0 if (args.allow_partial or report["complete_coverage"]) else 2
+    return 0 if report["coverage_requirement_met"] else 2
 
 
 if __name__ == "__main__":
