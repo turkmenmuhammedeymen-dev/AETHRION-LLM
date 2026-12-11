@@ -57,6 +57,8 @@ Install:
 ```bash
 python -m pip install --upgrade pip
 python -m pip install -e ".[api,visual,documents,space,data]"
+
+See [Native Assistant API](docs/ASSISTANT_API.md) for authenticated text routing and its fail-closed behavior.
 ```
 
 Run tests:
