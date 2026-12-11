@@ -208,7 +208,7 @@ def release(decisions: dict, *, api, stage: Path, manifest_path: Path, now: str 
             "model_card": str(rel / "MODEL_CARD.md"), "model_card_sha256": _sha(card),
             "processor": str(rel / "processor.json"), "processor_sha256": _sha(processor),
             "dataset_sha256": training["dataset_sha256"],
-            "release_approval": True, "quality_gate_passed": True,
+            "release_approval": True, "quality_gate_passed": True, "safety_gate_passed": True,
             "independent_safety_review_attested": True,
             "safety_reviewer": safety_review["reviewer"],
         })
