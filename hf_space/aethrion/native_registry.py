@@ -8,6 +8,8 @@ import math
 from pathlib import Path
 import re
 from typing import Any
+from datetime import datetime
+from urllib.parse import urlsplit
 
 
 FORMAT = "aethrion-native-model-family-v1"
@@ -274,12 +276,29 @@ class NativeModelRegistry:
                 raise NativeModelUnavailable(
                     f"{capability} evaluation report requires {flag}=true."
                 )
-        for key in ("reviewer", "reviewed_at", "approval_evidence_path",
-                    "approval_evidence_sha256"):
-            if not isinstance(evaluation.get(key), str) or not evaluation[key].strip():
-                raise NativeModelUnavailable(
-                    f"{capability} evaluation report is missing human review evidence: {key}."
-                )
+        reviewer = evaluation["reviewer"].strip()
+        reviewer_role = evaluation.get("reviewer_role")
+        review_evidence_uri = evaluation.get("safety_review_evidence_uri")
+        owner_decision = evaluation.get("owner_release_decision")
+        if evaluation.get("independent_safety_review_attested") is not True:
+            raise NativeModelUnavailable(f"{capability} requires an independent safety-review attestation.")
+        if not isinstance(reviewer_role, str) or "independent" not in reviewer_role.casefold() or "human" not in reviewer_role.casefold():
+            raise NativeModelUnavailable(f"{capability} reviewer role must identify an independent human reviewer.")
+        if not isinstance(owner_decision, dict) or not isinstance(owner_decision.get("owner"), str) or not owner_decision["owner"].strip():
+            raise NativeModelUnavailable(f"{capability} owner release decision identity is missing.")
+        if reviewer.casefold() == owner_decision["owner"].strip().casefold():
+            raise NativeModelUnavailable(f"{capability} project owner cannot be the independent safety reviewer.")
+        try:
+            reviewed_at = datetime.fromisoformat(evaluation["reviewed_at"].replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise NativeModelUnavailable(f"{capability} independent review timestamp is invalid.") from exc
+        if reviewed_at.tzinfo is None or reviewed_at.utcoffset() is None:
+            raise NativeModelUnavailable(f"{capability} independent review timestamp must include a timezone.")
+        if not isinstance(review_evidence_uri, str) or not review_evidence_uri.strip():
+            raise NativeModelUnavailable(f"{capability} independent safety-review evidence URI is missing.")
+        evidence_uri = urlsplit(review_evidence_uri.strip())
+        if evidence_uri.scheme != "https" or not evidence_uri.hostname or evidence_uri.username or evidence_uri.password:
+            raise NativeModelUnavailable(f"{capability} independent safety-review evidence URI must be HTTPS.")
         benchmark_results = evaluation.get("benchmarks")
         required_benchmarks = REQUIRED_BENCHMARKS.get(capability, set())
         if not isinstance(benchmark_results, dict) or not required_benchmarks.issubset(benchmark_results):
