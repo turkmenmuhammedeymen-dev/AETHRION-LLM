@@ -56,6 +56,7 @@ jobs:
             cp models/manifest.example.json hf_space/models/manifest.example.json
             cp models/manifest.json hf_space/models/manifest.json
             rm -f hf_space/docs/OWNER_DATA_REVIEW_AUTHORIZATION_2026-11-17.md
+            rm -f hf_space/docs/OWNER_DATA_REVIEW_AUTHORIZATION_2026-12-11.md
             cp README.md hf_space/docs/REPOSITORY_README.md
       - run:
           name: Upload complete AETHRION Space project
