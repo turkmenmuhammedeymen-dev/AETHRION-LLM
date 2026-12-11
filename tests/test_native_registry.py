@@ -38,6 +38,36 @@ class NativeModelRegistryTests(unittest.TestCase):
             with self.assertRaises(NativeModelUnavailable):
                 registry.resolve("chat")
 
+    def test_completed_but_unreleased_model_status_is_preserved_and_not_resolvable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_manifest(root, {
+                "architecture": "aethrion.model:AETHRIONLM",
+                "model_config": {"vocab_size": 256},
+                "checkpoint": "artifacts/models/chat/checkpoint_last.pt",
+                "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/chat/checkpoint_last.pt",
+                "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/chat/training_report.json",
+                "training_steps": 2999,
+                "checkpoint_sha256": "a" * 64,
+                "dataset_sha256": "b" * 64,
+                "status": "training_complete_not_released",
+            })
+            registry = NativeModelRegistry(root)
+            self.assertEqual(registry.status("chat"), "training_complete_not_released")
+            with self.assertRaises(NativeModelUnavailable):
+                registry.resolve("chat")
+
+    def test_completed_but_unreleased_model_requires_artifact_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_manifest(root, {
+                "architecture": "aethrion.model:AETHRIONLM",
+                "model_config": {"vocab_size": 256},
+                "status": "training_complete_not_released",
+            })
+            with self.assertRaisesRegex(NativeModelError, "checkpoint URI"):
+                NativeModelRegistry(root)
+
     def test_valid_local_artifacts_resolve_after_hash_verification(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
