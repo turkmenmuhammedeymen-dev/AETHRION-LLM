@@ -29,8 +29,11 @@ class CodePreparedMatchesSourceTests(unittest.TestCase):
             and governance["privacy_reviewed"] is True,
         )
         self.assertEqual(manifest["owner_approval"], governance["approval_status"] == "approved")
-        self.assertTrue(manifest["privacy_reviewed"])
-        self.assertTrue(governance["quality_reviewed"])
+        self.assertFalse(manifest["privacy_reviewed"])
+        self.assertFalse(governance["quality_reviewed"])
+        self.assertFalse(manifest["training_allowed"])
+        self.assertFalse(manifest["owner_approval"])
+        self.assertEqual(manifest["dataset_status"], "pending_independent_human_review")
 
 
 if __name__ == "__main__":
