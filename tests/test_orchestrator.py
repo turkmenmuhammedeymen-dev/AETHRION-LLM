@@ -96,6 +96,11 @@ class AssistantOrchestratorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "policy gate"):
             self.orchestrator.dispatch("hello", {"capability": "safety"})
 
+
+    def test_vocoder_is_not_a_user_task_route(self):
+        with self.assertRaisesRegex(ValueError, "internal policy/dependency"):
+            self.orchestrator.dispatch("hello", {"capability": "vocoder"})
+
     def test_unavailable_specialist_does_not_silently_fall_back_to_chat(self):
         router = CapabilityRouter()
         router.register(Capability.CHAT, "chat", lambda request: "chat")
