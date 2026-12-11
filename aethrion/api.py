@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 from aethrion.routing import Capability,CapabilityRequest,CapabilityRouter,CapabilityUnavailable
+from aethrion.orchestrator import AssistantOrchestrator, AssistantInputRequired, classify_intent
 from aethrion.native_registry import NativeModelRegistry,NativeModelUnavailable,NativeModelError
 from aethrion.native_runtime import NativeModelRuntime
 from aethrion.workspace_agent import ProjectWorkspaceAgent, WorkspaceError, read_project_zip
@@ -38,6 +39,11 @@ class DispatchRequest(BaseModel):
     capability:str
     prompt:str=Field(min_length=1,max_length=12000)
     options:dict[str,Any]=Field(default_factory=dict)
+
+class AssistantRequest(BaseModel):
+    \"\"\"Automatic native routing request; callers never choose a provider.\"\"\"
+    prompt:str=Field(min_length=1,max_length=12000)
+    capability:str|None=None
 class FileRequest(BaseModel):
     filename:str=Field(min_length=1,max_length=255)
     content_base64:str=Field(min_length=1,max_length=12_000_000)
@@ -280,6 +286,33 @@ def v1_chat_completions(request: dict[str, Any]):
     except Exception as exc:
         return JSONResponse(openai_compat.error_body(
             f"Native model operation failed: {type(exc).__name__}", "model_error", "api_error"), status_code=500)
+
+@app.post("/assistant", dependencies=[Depends(require_api_token)])
+def assistant(request: AssistantRequest):
+    """Route a text-only request to CHAT or a released first-party specialist."""
+    options = {"capability": request.capability} if request.capability else {}
+    try:
+        intent = classify_intent(request.prompt, options)
+        if intent.capability in {Capability.VISION, Capability.ASR, Capability.DOCUMENT}:
+            raise HTTPException(
+                status_code=400,
+                detail="This task requires an attachment. Use /vision/compare, /audio/transcriptions, or /files/analyze.",
+            )
+        result = AssistantOrchestrator(router).dispatch(request.prompt, options)
+        return {
+            "capability": result.capability.value,
+            "delegated": result.delegated,
+            "reason": result.reason,
+            "provider": result.provider,
+            "result": result.output,
+            "execution_policy": "local_only",
+        }
+    except AssistantInputRequired as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except CapabilityUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 @app.post("/dispatch", dependencies=[Depends(require_api_token)])
 def dispatch(request:DispatchRequest):
