@@ -346,5 +346,40 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             self.assertEqual(train_family.main(), 2)
 
 
+    def test_run_family_writes_hash_chained_session_snapshot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch("aethrion.train_family.preflight_model", side_effect=FamilyTrainingError("blocked")):
+                report = run_family(root, selected=["code"])
+            session_dir = root / "artifacts" / "sessions"
+            snapshots = list(session_dir.glob("*.json"))
+            journals = list(session_dir.glob("*.jsonl"))
+            self.assertEqual(len(snapshots), 1)
+            self.assertEqual(len(journals), 1)
+            from aethrion.session_journal import audit_session_artifacts
+            audited = audit_session_artifacts(session_dir, snapshots[0].stem)
+            self.assertTrue(audited["valid"])
+            self.assertTrue(audited["snapshot_verified"])
+            self.assertFalse(audited["reconstructed_session"]["automatic_resume"])
+            self.assertEqual(report["blocked_count"], 1)
+
+    def test_session_journal_records_execution_lifecycle(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            plan = {"model_id":"code","ready":True,"command":["python","-m","trainer"],
+                    "checkpoint":"artifacts/code.pt","output_dir":"artifacts/code"}
+            completed = type("Completed", (), {"returncode": 0})()
+            with patch("aethrion.train_family.preflight_model", return_value=plan), \\
+                 patch("aethrion.train_family._run_forwarding_stop_signals", return_value=completed):
+                run_family(root, selected=["code"], execute=True)
+            journal = next((root / "artifacts" / "sessions").glob("*.jsonl"))
+            from aethrion.session_journal import audit_session_journal
+            audited = audit_session_journal(journal)
+            self.assertTrue(audited["valid"])
+            self.assertEqual(audited["event_count"], 5)
+            self.assertEqual(audited["recovery"], "session_terminal")
+            self.assertEqual(next(iter(audited["attempts"].values()))["state"], "terminal_recorded")
+
+
 if __name__ == "__main__":
     unittest.main()
