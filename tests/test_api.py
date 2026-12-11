@@ -492,3 +492,68 @@ class OpenAICompatEndpointTests(unittest.TestCase):
             r = self.client.post("/v1/chat/completions", json=self.body, headers=self.auth)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["choices"][0]["message"]["content"], "Merhaba")
+
+
+class AssistantEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(api.app)
+        self.headers = {"Authorization": "Bearer assistant-test-token"}
+
+    def test_assistant_endpoint_requires_authentication(self):
+        with patch.dict("os.environ", {"AETHRION_API_TOKEN": "assistant-test-token"}):
+            response = self.client.post("/assistant", json={"prompt": "hello"})
+        self.assertEqual(response.status_code, 401)
+
+    def test_assistant_endpoint_routes_general_text_to_native_chat(self):
+        router = CapabilityRouter()
+        router.register(Capability.CHAT, "native-chat", lambda request: {"text": "native response"})
+        with patch.object(api, "router", router), patch.dict(
+            "os.environ", {"AETHRION_API_TOKEN": "assistant-test-token"}
+        ):
+            response = self.client.post(
+                "/assistant", headers=self.headers, json={"prompt": "Explain gravity simply."}
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["capability"], "chat")
+        self.assertFalse(response.json()["delegated"])
+        self.assertEqual(response.json()["execution_policy"], "local_only")
+
+    def test_assistant_endpoint_delegates_clear_code_task_without_fallback(self):
+        router = CapabilityRouter()
+        calls = []
+        router.register(Capability.CHAT, "native-chat", lambda request: {"text": "chat"})
+        router.register(
+            Capability.CODE, "native-code",
+            lambda request: calls.append(request.prompt) or {"text": "code result"},
+        )
+        with patch.object(api, "router", router), patch.dict(
+            "os.environ", {"AETHRION_API_TOKEN": "assistant-test-token"}
+        ):
+            response = self.client.post(
+                "/assistant", headers=self.headers,
+                json={"prompt": "Write a Python function to sort records."},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["capability"], "code")
+        self.assertTrue(response.json()["delegated"])
+        self.assertEqual(len(calls), 1)
+
+    def test_assistant_endpoint_requires_attachment_for_vision(self):
+        with patch.dict("os.environ", {"AETHRION_API_TOKEN": "assistant-test-token"}):
+            response = self.client.post(
+                "/assistant", headers=self.headers, json={"prompt": "Describe this image."}
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("attachment", response.json()["detail"].lower())
+
+    def test_assistant_endpoint_does_not_fallback_when_specialist_is_unavailable(self):
+        router = CapabilityRouter()
+        router.register(Capability.CHAT, "native-chat", lambda request: {"text": "chat"})
+        with patch.object(api, "router", router), patch.dict(
+            "os.environ", {"AETHRION_API_TOKEN": "assistant-test-token"}
+        ):
+            response = self.client.post(
+                "/assistant", headers=self.headers,
+                json={"prompt": "Write code to sort records."},
+            )
+        self.assertEqual(response.status_code, 503)
