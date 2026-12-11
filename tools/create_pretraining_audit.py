@@ -24,7 +24,7 @@ def main() -> int:
     target = Path(args.output)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(target.suffix + ".tmp")
-    temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+    temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temporary.replace(target)
     print(json.dumps({"output": str(target), "model_count": report["model_count"],
                       "ready_count": report["ready_count"], "blocked_count": report["blocked_count"]}))
