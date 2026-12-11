@@ -98,7 +98,7 @@ class AssistantOrchestratorTests(unittest.TestCase):
 
 
     def test_vocoder_is_not_a_user_task_route(self):
-        with self.assertRaisesRegex(ValueError, "internal policy/dependency"):
+        with self.assertRaisesRegex(ValueError, "internal dependency"):
             self.orchestrator.dispatch("hello", {"capability": "vocoder"})
 
     def test_unavailable_specialist_does_not_silently_fall_back_to_chat(self):
