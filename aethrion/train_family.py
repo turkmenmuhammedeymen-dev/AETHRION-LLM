@@ -217,7 +217,7 @@ def _write_session_snapshot(
     session_dir.mkdir(parents=True, exist_ok=True)
     target = session_dir / f"{session_id}.json"
     temporary = target.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+    temporary.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temporary.replace(target)
     return snapshot
 
