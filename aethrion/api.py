@@ -244,7 +244,7 @@ _api_or_space_auth_configured = bool(os.environ.get("AETHRION_API_TOKEN")) or (
 router,providers=build_router(allow_local_model=_api_or_space_auth_configured)
 
 @app.get("/health")
-def health(): return {"status":"ok","service":"AETHRION-LLM","version":"0.3.0"}
+def health(): return {"status":"ok","service":"AETHRION-LLM","version":"0.4.0"}
 
 @app.get("/capabilities", dependencies=[Depends(require_api_token)])
 def capabilities():
