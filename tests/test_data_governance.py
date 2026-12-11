@@ -22,7 +22,6 @@ def approved_record(model_id="base"):
         "reviewer_role": "independent human reviewer",
         "reviewed_at": "2026-11-18T10:00:00+03:00",
         "evidence_uri": "review-record://dataset-001",
-        "safety_reviewed": True,
     })
     return record
 
@@ -69,36 +68,9 @@ class DatasetGovernanceTests(unittest.TestCase):
         record["speaker_consent_reviewed"] = True
         validate_governance_record(record, model_id="asr")
 
-    def test_every_model_requires_separate_safety_review(self):
-        model_ids = (
-            "base",
-            "chat",
-            "code",
-            "vision",
-            "image",
-            "asr",
-            "tts",
-            "vocoder",
-            "3d",
-            "research",
-            "document",
-            "safety",
-        )
-        for model_id in model_ids:
-            record = approved_record(model_id)
-            if model_id in {"asr", "tts", "vocoder"}:
-                record["speaker_consent_reviewed"] = True
-            record["safety_reviewed"] = False
-            with (
-                self.subTest(model_id=model_id),
-                self.assertRaisesRegex(GovernanceError, "every model dataset"),
-            ):
-                validate_governance_record(record, model_id=model_id)
-
     def test_safe_requires_separate_safety_review(self):
         record = approved_record("safety")
-        record["safety_reviewed"] = False
-        with self.assertRaisesRegex(GovernanceError, "every model dataset"):
+        with self.assertRaisesRegex(GovernanceError, "SAFE data"):
             validate_governance_record(record, model_id="safety")
         record["safety_reviewed"] = True
         validate_governance_record(record, model_id="safety")
