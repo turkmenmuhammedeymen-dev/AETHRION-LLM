@@ -58,3 +58,73 @@ The card states CC BY 4.0, manual access, 56,422 audio/transcript pairs and 2,25
 ## Decision log
 
 No source has received legal approval or been approved for training as of this snapshot. Update a record only with new evidence and an attributable human decision. Keep rejected or quarantined data out of training manifests and artifact publishing.
+
+
+## Second-pass evidence review — 2026-12-11
+
+This pass checked the pinned Hugging Face dataset cards, repository metadata and root file listings, plus the relevant Creative Commons and Turkish KVKK guidance. It is still a technical evidence review, not a legal opinion or a grant of rights. No dataset contents were downloaded for training, and no gated access was requested.
+
+### Cross-cutting findings
+
+- All six reviewed dataset revisions expose a repository-level license tag in their Hugging Face metadata/cards. The root file listings inspected did not show a separate top-level `LICENSE` file for these six repositories. The declared card license is evidence of what the publisher claims, not independent proof that the publisher controls every upstream work.
+- Creative Commons BY 4.0 permits reuse, including commercial reuse, subject to attribution and other terms. BY-SA 4.0 adds ShareAlike conditions when adapted material is shared. Neither license automatically grants privacy, publicity, moral, trademark or other rights that may exist separately. See [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.en), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.en) and the [BY-SA legal code](https://creativecommons.org/licenses/by-sa/4.0/legalcode.en).
+- KVKK's public notice explains that a person's data merely being publicly accessible does not by itself mean that the person made it public within the meaning of the law; the person's intent and purpose matter. See [KVKK — “Alenileştirme” public notice](https://www.kvkk.gov.tr/Icerik/6843/-ALENILESTIRME-HAKKINDA-KAMUOYU-DUYURUSU). The [KVKK special-category data guidance](https://www.kvkk.gov.tr/Icerik/8184/Ozel-Nitelikli-Kisisel-Verilerin-Islenmesine-Iliskin-Rehber) is also relevant where health, conviction or other sensitive details occur.
+
+### Source-specific evidence and updated holds
+
+#### 1. MoganAI Turkish Synthetic Documents
+
+- Pinned card revision: `d1841c6012f63654f783f7f35ec7e5ee71ce57b8`; card declares CC BY 4.0.
+- The card describes 200,000 synthetic Turkish document images and states that names, addresses and numbers are generated, with checksum-invalid national ID, tax ID and IBAN-like values. It describes Faker, Jinja, Playwright and Augraphy in its generation process.
+- The card says there is only one split and recommends seed-based splitting. This is a data-quality/evaluation concern, not a license clearance.
+- The card mentions Google Fonts but does not identify the exact font files/versions in the reviewed text. The root listing did not show a separate LICENSE file.
+- **Hold:** keep as a limited DOC/VISION pipeline candidate only. Before use, verify the original publisher's rights, retain attribution, inspect the generation code and font inventory/licenses, validate that samples are synthetic, and create seed/template-disjoint splits. Do not use as general CHAT pretraining by default.
+
+#### 2. Cosmos Turkish Corpus
+
+- Pinned card revision: `8c9a64084b6cc2665462971d860d599b574d82ea`; card declares CC BY 4.0.
+- The card says the corpus was collected from Turkish websites, including forums, news sources and Wikipedia. It includes `url` and `text` fields, says URL-based deduplication was applied, and explicitly notes that content-level deduplication/filtering may still be needed.
+- The card does not provide a source-by-source rights schedule for every collected page. The presence of URLs makes a domain/source inventory technically possible, but it has not yet been completed.
+- **Hold:** quarantine. Build a URL/domain inventory, review each source's terms and content rights, identify and isolate any incompatible or ShareAlike material, inspect personal/sensitive data, and perform content-level deduplication before reconsideration.
+
+#### 3. Turkish Raw Text Cleaned
+
+- Pinned card revision: `f9e3ae5bf7f30e5dddcb7d856fb9785795989c2c`; card declares MIT.
+- The card says this is a cleaned derivative of several Turkish NLP Suite sources, including web text, general writing, news-like content, blogs and other text. It explicitly warns that upstream copyright and license restrictions may remain.
+- The schema retains `corpus` and `original_id`. A small read-only sample from the pinned shard showed `corpus: "oscar"`; this is a sample observation, not a complete enumeration of all corpus values.
+- The card's MIT tag does not, by itself, prove that upstream rights can be relicensed under MIT. The root file listing contains many JSONL shards but no separate top-level LICENSE file.
+- **Hold:** quarantine. Enumerate every `corpus` value, map all rows/shards to exact upstream datasets and revisions, review each upstream license and source terms, and run privacy/takedown and content checks. Do not rely on the MIT tag alone.
+
+#### 4. BellaTurca and its component corpora
+
+- Pinned parent revision: `05097c1469d4c96780bdd18ec64c7948d9ecf771`; parent card declares CC BY-SA 4.0. The inspected component cards also declare CC BY-SA 4.0.
+- **AkademikDerlem** (`fc9faa76c5194eae2e62543f04c353e92056bf4b)) includes articles/abstracts, medical articles/abstracts and Bilkent course creative writing. Its card identifies YÖK Açık Erişim and DergiPark among source channels and includes URLs/PDF URLs for some records. Rights must be checked at the article/document level; an open-access platform does not mean every item has identical terms.
+- **OzenliDerlem** (`539fc60c4565fc556fbb5b1dab6cb872e7fb5db6)) has 11 subcorpora. Its card says the Havadis news subset includes 11 named newspaper outlets, while the other subsets are drawn from at least 50 handpicked websites each. Some subsets include comments. Source-level terms, publisher rights, comments and personal data need review.
+- **ForumSohbetleri** (`eba610eec21598d1c32c066938ebb5770ffc8a87)) has 11 forum subsets, including DonanımHaber, Kadınlar Kulübü, Memurlar.net and others. Its card describes forum threads/posts. Public forum visibility does not establish a blanket right to repurpose every post for model training; privacy and platform terms need separate review.
+- **temiz-OSCAR** (`56c8c850e6b8c69b6cd5a5260efa92f08c38365b)) is derived from four OSCAR releases. Its upstream source rights and the applicable version-specific terms must be mapped.
+- **temiz-mC4** (`5ff8a2aad8628e6b0705593002251cab546da99b)) is described as a cleaned Turkish split of CulturaX, itself derived from mC4/web crawl data. The upstream chain and terms need to be verified.
+- CC BY-SA 4.0 allows commercial use when its terms are met, but requires attribution and ShareAlike for shared adapted material. How those obligations apply to trained weights, adapters, datasets and downstream distribution is a legal question that must be reviewed before any commercial or public release.
+- **Hold:** keep the entire parent collection quarantined and evaluate each component separately. Do not treat the parent card's license as a blanket clearance for all underlying web, news, forum, academic and crawl content.
+
+#### 5. Turkish Court Decisions
+
+- Pinned card revision: `e9062174adcdee8386b94cebd01df7264268e86b`; card declares CC0 1.0.
+- The card describes 11,045,085 decisions collected from public court search systems and says certain identifiers (national ID, IBAN, card number, telephone and email) are masked. The schema retains full decision text, court, docket identifiers and dates; the masking claim is not a claim that every person is anonymized.
+- A separate research discussion of this corpus describes it as masked rather than anonymized and notes that party names remain in the published decisions: [research discussion](https://www.mdpi.com/2078-2489/17/12/1200). This is a secondary source and should be checked against actual samples and official sources.
+- The dataset publisher's FSEK/CC0 explanation is a publisher statement, not an independent legal opinion. Copyright status and personal-data processing are separate questions. KVKK's public-data notice means public availability alone should not be treated as a universal permission for unrelated processing purposes.
+- **Hold:** quarantine. Obtain independent Turkish legal/privacy review; inspect representative records for names, health, conviction and other sensitive details; define data minimization, access restrictions, retention, deletion and model memorization controls. Do not train CHAT or publish derived outputs from this source until the review is signed off.
+
+#### 6. YodaLingua Turkish
+
+- Pinned card revision: `1ec63b8c9ec68eaffe74ca8326c4045514809c6b`; card declares CC BY 4.0 and the repository metadata reports manual gating.
+- The card describes 56,422 audio/transcript pairs, 163 hours and 2,255 speaker IDs. Its access prompt directs users to contact the publisher for access; the actual gated access conditions were not available in the reviewed public card.
+- The public card's statement that commercial use is allowed is not independent evidence of each speaker's consent, the original recording chain, transcript rights, voice/personality rights or a workable withdrawal process.
+- **Hold:** do not request gated access, download or use the audio until the dataset publisher provides written terms and evidence covering speaker consent for ASR/TTS/model training and the intended commercial scope, rights in the recordings/transcripts, speaker-ID treatment, retention and withdrawal/deletion.
+
+### Updated decision
+
+- Approved for training: **none**.
+- MoganAI synthetic documents: conditional technical candidate only; not approved for training.
+- Cosmos, Turkish Raw Text Cleaned, BellaTurca (all components), Turkish Court Decisions and YodaLingua: remain quarantined/pending.
+- No training manifest, approval flag, artifact or dataset content was changed by this review.
+- The next required evidence is a complete source-lineage inventory for Cosmos, Turkish Raw Text Cleaned and BellaTurca, plus written rights/consent evidence and a signed human legal/privacy decision for the relevant sources.
