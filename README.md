@@ -2,7 +2,7 @@
 
 **Intelligence Without Limits.** AETHRION-LLM is a from-scratch model research and engineering project. Its native inference policy is local-only: AETHRION models must be initialized and trained by this project. It does not load third-party pretrained weights or silently fall back to hosted model APIs.
 
-> **Verified status (2026-11-30):** A CPU preflight run ([Actions #68](https://github.com/turkmenmuhammedeymen-dev/AETHRION-LLM/actions/runs/46463456793)) passed the approval and artifact-hash checks for all ten specialist families, but explicitly did not start training; the training job was skipped by its opt-in trigger. A separate 2026-11-30 session report records ten specialists as training-complete/not-released. However, `models/manifest.json` still marks all 11 model families `not_trained`, and no model is release-ready. CHAT/BASE has a separate governance, candidate and training path; its checkpoint and evaluation state must be verified independently. Specialist datasets remain small pilot sets, not production-scale corpora. Passing software tests or a preflight is not evidence of trained-model capability.
+> **Verified status (2026-12-11):** The private artifact repository contains training reports and checkpoints for all eleven model IDs. Ten reports state `training_complete_not_released`; their checkpoint SHA-256 sidecars match the report values. CHAT is `blocked` because its checkpoint sidecar does not match its training report and its progress record says `interrupted`. The binary files have not yet been independently downloaded and re-hashed in this audit. No evaluation reports exist and no model is release-ready. The remaining release path requires independent safety review, held-out benchmarks, integrity verification and explicit owner release decisions. Passing software tests or a preflight is not evidence of production capability.
 
 ## Model family
 
@@ -47,7 +47,7 @@ BASE pretraining, instruction tuning and each specialist training stage have sep
 
 ## Checkpoints and model artifacts
 
-No model is currently marked trained or released in `models/manifest.json`. Private artifact-repository files and checkpoint filenames alone do not establish that a checkpoint is valid, complete, evaluated or releasable. The deployed Space intentionally excludes unapproved checkpoints. Do not fabricate placeholder weights or change model status until genuine artifacts pass integrity and evaluation gates.
+No model is marked `trained` or released in `models/manifest.json`. Ten entries now distinguish `training_complete_not_released` from `not_trained`; CHAT is `blocked` on an artifact integrity discrepancy. Private artifact-repository files and checkpoint filenames alone do not establish that a checkpoint is valid, complete, evaluated or releasable. The deployed Space intentionally excludes unapproved checkpoints. Do not fabricate placeholder weights or change a model to `trained` until genuine artifacts pass integrity, evaluation and safety gates.
 
 ## Development and tests
 
