@@ -2,7 +2,7 @@
 
 `release/decisions.json` is intentionally a local, owner-authored runtime input. It is not committed because it contains release choices and reviewer attestations. The path is ignored by Git.
 
-The repository does not contain a real release decision file. Start from `decisions.example.json` only when a model has a verified training report and all dataset, privacy, rights, consent, evaluation, and safety reviews are complete. The example is deliberately empty and approves no model.
+Current artifact audit: ten model training reports say `training_complete_not_released`, and their checkpoint SHA-256 sidecars match the reports. CHAT is `blocked`: its checkpoint sidecar hash differs from the training report, and its progress record says `interrupted`; do not release CHAT until its artifact chain is reconciled. The repository does not contain a real release decision file. Start from `decisions.example.json` only when a model has a verified training report and all dataset, privacy, rights, consent, evaluation, and safety reviews are complete. The example is deliberately empty and approves no model.
 
 For each model proposed for release, the decision object must include:
 
