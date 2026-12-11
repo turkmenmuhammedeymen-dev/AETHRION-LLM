@@ -91,8 +91,8 @@ def classify_intent(prompt: str, options: Mapping[str, Any] | None = None) -> In
             capability = Capability(str(requested).lower())
         except ValueError as exc:
             raise ValueError(f"Unknown requested capability: {requested}") from exc
-        if capability in {Capability.SAFETY}:
-            raise ValueError("SAFE is a policy gate, not a user-selectable task route.")
+        if capability in {Capability.SAFETY, Capability.VOCODER}:
+            raise ValueError("SAFE and VOCODER are internal policy/dependency routes, not user-selectable tasks.")
         return Intent(capability, "explicit_capability_selection", 1.0)
 
     normalized = " ".join(prompt.casefold().split())
