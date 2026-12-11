@@ -30,7 +30,7 @@ def governance(model="code"):
         "reviewed_at": "2026-11-25T12:00:00+00:00",
         "evidence_uri": "review-record://fixture",
         "speaker_consent_reviewed": False,
-        "safety_reviewed": False,
+        "safety_reviewed": True,
     }
 
 
