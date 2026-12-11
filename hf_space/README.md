@@ -4,9 +4,15 @@ emoji: ✨
 colorFrom: indigo
 colorTo: gray
 sdk: gradio
-sdk_version: 5.49.1
+sdk_version: 6.16.0
 app_file: app.py
 pinned: false
+hf_oauth: true
+hf_oauth_expiration_minutes: 480
+hf_oauth_scopes:
+  - read-repos
+  - write-repos
+  - write-discussions
 ---
 
 # AETHRION-LLM
@@ -68,3 +74,11 @@ The metrics recorded in `docs/RELEASE_THRESHOLDS.md` are pilot measurements, not
 The owner-only panel can run one bounded, resumable, data-gate-checked training session only after the relevant family passes the documented approval gate. It does not bypass dataset approvals or release gates. For private checkpoint synchronization, configure the Space secret `HF_TOKEN` with write access to the private `vizyon2027/aethrion-artifacts` model repository and the Space variable `AETHRION_ARTIFACT_REPO=vizyon2027/aethrion-artifacts`. Add secrets only in Hugging Face Space Settings → Variables and secrets. The GitHub Actions workflow separately requires its own repository secrets. A healthy Gradio endpoint does not prove that private artifact synchronization is configured.
 
 The chat model remains unavailable until its own trained checkpoint and matching tokenizer are installed and integrity-verified. Code, vision, image-generation, ASR, TTS, 3D, research, document-intelligence and safety specialists are separate first-party model programs and remain unavailable until each one is independently trained and passes its release gates.
+
+Hugging Face OAuth is used for publishing pull requests to the owner Space.
+Publishing is restricted to the verified `vizyon2027` account, the Space OAuth
+token must have `read-repos`, `write-repos` and `write-discussions` scopes, and
+uploads are limited to `app.py`, `README.md` and `requirements.txt`. Publishing
+always opens a pull request rather than writing directly to the default branch.
+The OAuth token is never displayed or logged. GitHub publishing remains a
+separate GitHub-authorized workflow.
