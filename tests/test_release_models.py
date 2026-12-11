@@ -68,10 +68,14 @@ def test_released_model_passes_native_registry(tmp_path, monkeypatch):
         "safety": {"karar": "yayin", "esikler": {"false_negative_rate": 0.1, "calibration_ece": 0.1}, "independent_safety_review": _independent_review("safety")}}}
     stage = tmp_path / "stage"
     assert rm.release(decisions, api=None, stage=stage, manifest_path=manifest) == {"safety": "released"}
+    tok = json.loads(manifest.read_text())["models"]["safety"]["tokenizer"]
+    tokenizer_fixture = b'{"test_fixture":"synthetic tokenizer for registry unit test"}\\n'
+    (stage / tok).parent.mkdir(parents=True, exist_ok=True)
+    (stage / tok).write_bytes(tokenizer_fixture)
+    payload = json.loads(manifest.read_text())
+    payload["models"]["safety"]["tokenizer_sha256"] = hashlib.sha256(tokenizer_fixture).hexdigest()
+    manifest.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
     (stage / "models").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(manifest, stage / "models/manifest.json")
-    tok = json.loads(manifest.read_text())["models"]["safety"]["tokenizer"]
-    (stage / tok).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / tok, stage / tok)
     from aethrion.native_registry import NativeModelRegistry
     assert NativeModelRegistry(stage, "models/manifest.json").status("safety") == "ready"
