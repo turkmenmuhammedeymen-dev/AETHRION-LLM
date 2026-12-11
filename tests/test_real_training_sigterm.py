@@ -95,6 +95,7 @@ class RealTrainingSigtermRecoveryTests(unittest.TestCase):
                 "reviewer_role": "unit-test reviewer",
                 "reviewed_at": "2026-01-01T00:00:00Z",
                 "evidence_uri": "unit-test://synthetic-fixture",
+                "safety_reviewed": True,
             },
         }), encoding="utf-8")
         source_manifest = root / "sources.json"
@@ -182,6 +183,7 @@ class RealTrainingSigtermRecoveryTests(unittest.TestCase):
                 "reviewer_role": "unit-test reviewer",
                 "reviewed_at": "2026-01-01T00:00:00Z",
                 "evidence_uri": "unit-test://synthetic-review",
+                "safety_reviewed": True,
             },
             "dataset_path": dataset.name,
             "dataset_sha256": hashlib.sha256(dataset.read_bytes()).hexdigest(),

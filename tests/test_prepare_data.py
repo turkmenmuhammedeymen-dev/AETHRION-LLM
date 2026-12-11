@@ -43,6 +43,7 @@ class CorpusPreparationTests(unittest.TestCase):
                     "reviewer_role": "unit-test reviewer",
                     "reviewed_at": "2026-01-01T00:00:00Z",
                     "evidence_uri": "unit-test://human-review",
+                    "safety_reviewed": True,
                 },
             }),
             encoding="utf-8",
@@ -544,6 +545,7 @@ class CorpusPreparationTests(unittest.TestCase):
                     "reviewer_role": "unit-test reviewer",
                     "reviewed_at": "2026-01-01T00:00:00Z",
                     "evidence_uri": "unit-test://human-review",
+                    "safety_reviewed": True,
                 },
             }
             path.write_text(json.dumps(payload), encoding="utf-8")
