@@ -237,6 +237,13 @@ def main() -> int:
     ap.add_argument("--stage", default="release_stage")
     ap.add_argument("--upload", action="store_true", help="upload released files and manifest to the Space")
     a = ap.parse_args()
+    decisions_path = Path(a.decisions)
+    if not decisions_path.is_file():
+        print(
+            f"Release decisions file not found: {decisions_path}. Copy release/decisions.example.json only after real independent safety reviews and owner decisions are complete.",
+            file=sys.stderr,
+        )
+        return 2
     token = os.environ.get("HF_TOKEN")
     if not token:
         print("HF_TOKEN is required.", file=sys.stderr)
@@ -244,7 +251,7 @@ def main() -> int:
     from huggingface_hub import HfApi
     api = HfApi(token=token)
     os.environ.setdefault("AETHRION_ARTIFACT_REPO", f"{api.whoami()['name']}/aethrion-artifacts")
-    decisions = json.loads(Path(a.decisions).read_text(encoding="utf-8"))
+    decisions = json.loads(decisions_path.read_text(encoding="utf-8"))
     manifest_path = ROOT / "models" / "manifest.json"
     outcome = release(decisions, api=api, stage=Path(a.stage).resolve(), manifest_path=manifest_path)
     for model, text in outcome.items():
