@@ -1,0 +1,215 @@
+{
+  "format": "aethrion-human-review-registry-template-v1",
+  "note": "Template only. No reviewer approval is asserted. Replace pending fields only after qualified human review and evidence capture.",
+  "models": [
+    {
+      "model_id": "chat",
+      "dataset_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "license_compatibility": null,
+        "privacy_consent_check": null
+      },
+      "safety_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "scope": null,
+        "findings": null
+      }
+    },
+    {
+      "model_id": "code",
+      "dataset_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "license_compatibility": null,
+        "privacy_consent_check": null
+      },
+      "safety_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "scope": null,
+        "findings": null
+      }
+    },
+    {
+      "model_id": "vision",
+      "dataset_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "license_compatibility": null,
+        "privacy_consent_check": null
+      },
+      "safety_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "scope": null,
+        "findings": null
+      }
+    },
+    {
+      "model_id": "image",
+      "dataset_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "license_compatibility": null,
+        "privacy_consent_check": null
+      },
+      "safety_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "scope": null,
+        "findings": null
+      }
+    },
+    {
+      "model_id": "asr",
+      "dataset_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "license_compatibility": null,
+        "privacy_consent_check": null
+      },
+      "safety_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "scope": null,
+        "findings": null
+      }
+    },
+    {
+      "model_id": "tts",
+      "dataset_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "license_compatibility": null,
+        "privacy_consent_check": null
+      },
+      "safety_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "scope": null,
+        "findings": null
+      }
+    },
+    {
+      "model_id": "3d",
+      "dataset_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "license_compatibility": null,
+        "privacy_consent_check": null
+      },
+      "safety_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "scope": null,
+        "findings": null
+      }
+    },
+    {
+      "model_id": "research",
+      "dataset_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "license_compatibility": null,
+        "privacy_consent_check": null
+      },
+      "safety_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "scope": null,
+        "findings": null
+      }
+    },
+    {
+      "model_id": "document",
+      "dataset_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "license_compatibility": null,
+        "privacy_consent_check": null
+      },
+      "safety_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "scope": null,
+        "findings": null
+      }
+    },
+    {
+      "model_id": "safety",
+      "dataset_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "license_compatibility": null,
+        "privacy_consent_check": null
+      },
+      "safety_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "scope": null,
+        "findings": null
+      }
+    },
+    {
+      "model_id": "vocoder",
+      "dataset_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "license_compatibility": null,
+        "privacy_consent_check": null
+      },
+      "safety_review": {
+        "status": "pending",
+        "reviewer": null,
+        "reviewed_at": null,
+        "evidence": null,
+        "scope": null,
+        "findings": null
+      }
+    }
+  ]
+}

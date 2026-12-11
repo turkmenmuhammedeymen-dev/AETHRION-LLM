@@ -10,8 +10,11 @@ import argparse
 import json
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
+
+from aethrion.session_journal import append_session_event, audit_session_journal
 
 MODEL_IDS = (
     "chat", "code", "vision", "image", "asr", "tts", "3d",
@@ -191,6 +194,34 @@ def _training_outcome(output_dir: Path, model_id: str, returncode: int) -> str:
     return "trainer_exited_without_verified_report"
 
 
+def _write_session_snapshot(
+    session_dir: Path, session_id: str, status: str,
+    rows: list[dict[str, Any]], execute_requested: bool,
+) -> dict[str, Any]:
+    """Persist a snapshot bound to the current verified journal head."""
+    audit = audit_session_journal(session_dir / f"{session_id}.jsonl", session_id)
+    if not audit.get("valid"):
+        raise FamilyTrainingError(f"Session journal failed integrity audit: {audit.get('reason')}")
+    snapshot = {
+        "session_id": session_id,
+        "status": status,
+        "current_model": next((row.get("model_id") for row in rows
+                               if row.get("status") in {"running", "training_interrupted_not_released"}), None),
+        "execute_requested": execute_requested,
+        "models": rows,
+        "journal_event_count": audit["event_count"],
+        "journal_last_event_sha256": audit["last_event_sha256"],
+        "released_count": 0,
+        "automatic_resume": False,
+    }
+    session_dir.mkdir(parents=True, exist_ok=True)
+    target = session_dir / f"{session_id}.json"
+    temporary = target.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(target)
+    return snapshot
+
+
 def run_family(
     root: str | Path = ".",
     *,
@@ -229,6 +260,13 @@ def run_family(
 
     plans: list[dict[str, Any] | None] = []
     rows: list[dict[str, Any]] = []
+    session_id = uuid.uuid4().hex
+    session_dir = repo / "artifacts" / "sessions"
+    session_journal = session_dir / f"{session_id}.jsonl"
+    append_session_event(session_journal, {
+        "event": "session_started", "session_id": session_id,
+        "execute_requested": execute,
+    })
     # Phase 1: validate every selected model before starting any trainer.
     # This prevents a partially approved family request from training a subset
     # merely because its blocked member appears later in the list.
@@ -250,6 +288,10 @@ def run_family(
                 "status": "blocked",
                 "reason": f"{type(exc).__name__}: {exc}",
             })
+            append_session_event(session_journal, {
+                "event": "model_blocked", "session_id": session_id,
+                "model_id": model_id, "reason": f"{type(exc).__name__}: {exc}",
+            })
 
     family_preflight_blocked = any(plan is None for plan in plans)
     if execute and family_preflight_blocked:
@@ -263,12 +305,26 @@ def run_family(
         # Phase 2: start trainers only after every selected model passes preflight.
         for row, plan in zip(rows, plans):
             assert plan is not None
+            attempt_id = uuid.uuid4().hex
+            append_session_event(session_journal, {
+                "event": "model_attempt_started", "session_id": session_id,
+                "attempt_id": attempt_id, "model_id": row["model_id"],
+            })
             try:
+                append_session_event(session_journal, {
+                    "event": "model_started", "session_id": session_id,
+                    "attempt_id": attempt_id, "model_id": row["model_id"],
+                })
                 completed = _run_forwarding_stop_signals(plan["command"], repo)
                 row["status"] = _training_outcome(
                     repo / plan["output_dir"], row["model_id"], int(completed.returncode)
                 )
                 row["returncode"] = int(completed.returncode)
+                append_session_event(session_journal, {
+                    "event": "model_finished", "session_id": session_id,
+                    "attempt_id": attempt_id, "model_id": row["model_id"],
+                    "status": row["status"],
+                })
             except OSError as exc:
                 row["ready"] = False
                 row["status"] = "blocked"
@@ -295,6 +351,15 @@ def run_family(
         "trainer_report_unrecognized_not_released",
     }
     execution_failed_count = sum(row.get("status") in failed_statuses for row in rows)
+    session_terminal = any(row.get("status") == "training_interrupted_not_released" for row in rows)
+    append_session_event(session_journal, {
+        "event": "session_interrupted" if session_terminal else "session_completed",
+        "session_id": session_id,
+    })
+    _write_session_snapshot(
+        session_dir, session_id, "interrupted" if session_terminal else "completed",
+        rows, execute,
+    )
     return {
         "format": "aethrion-family-training-run-v1",
         "execution_policy": "local_only",
