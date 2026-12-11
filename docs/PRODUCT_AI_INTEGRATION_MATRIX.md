@@ -59,7 +59,7 @@ Audited repository: `EMSYLLIS/Tdev2027`, default branch `main`.
 
 ## Model status and blocked capabilities
 
-The current native registry contains 11 model programs: chat, code, vision, image, asr, tts, vocoder, 3d, research, document and safety. Their current registry entries are `not_trained`; no production checkpoints exist. Consequently every model-backed route in the machine-readable map is blocked.
+The current native registry contains 11 model programs: chat, code, vision, image, asr, tts, vocoder, 3d, research, document and safety. Ten have training-complete-but-unreleased reports; CHAT is blocked by a checkpoint integrity discrepancy. No production-ready release exists, so every model-backed route in the machine-readable map remains blocked.
 
 The route validator deliberately returns `models_ready_adapter_unverified`, not `ready`, even if model artifacts later pass registry checks. Product endpoint integration still requires its own authenticated end-to-end tests.
 
