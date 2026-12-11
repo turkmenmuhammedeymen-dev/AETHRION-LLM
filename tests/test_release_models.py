@@ -32,8 +32,16 @@ def _fake_pull(tmp_dataset_sha):
 
 
 def _setup(tmp_path, monkeypatch, metrics):
-    from aethrion.specialist_data import validate_specialist_dataset
-    approval = validate_specialist_dataset(ROOT / "data/specialists/manifests/safety.json", require_training_approval=True)
+    # These are orchestration unit tests, not a production dataset approval.
+    # Stub validation so real repository manifests remain fail-closed.
+    from aethrion import specialist_data
+
+    approval = {
+        "dataset_sha256": "a" * 64,
+        "sample_count": 100,
+        "split_counts": {"train": 70, "validation": 15, "test": 15},
+    }
+    monkeypatch.setattr(specialist_data, "validate_specialist_dataset", lambda *a, **k: approval)
     monkeypatch.setattr("aethrion.artifact_sync.pull_model_artifacts", _fake_pull(approval["dataset_sha256"]))
     monkeypatch.setattr("aethrion.specialist_eval.evaluate_specialist",
                         lambda *a, **k: {"training_complete": True, "task_metrics": metrics, "test_loss": 1.0,
@@ -41,7 +49,6 @@ def _setup(tmp_path, monkeypatch, metrics):
     manifest = tmp_path / "manifest.json"
     shutil.copyfile(ROOT / "models/manifest.json", manifest)
     return manifest
-
 
 def test_release_requires_all_measured_benchmarks_and_thresholds(tmp_path, monkeypatch):
     manifest = _setup(tmp_path, monkeypatch, {"false_negative_rate": 0.2, "calibration_ece": 0.05})
