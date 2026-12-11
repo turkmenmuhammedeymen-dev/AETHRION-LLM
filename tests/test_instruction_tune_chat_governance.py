@@ -18,7 +18,7 @@ def test_chat_governance_never_opens_training_without_safety_review(tmp_path):
     governance = json.loads((ROOT / "data/authored/chat/GOVERNANCE.json").read_text(encoding="utf-8"))
 
     if governance.get("safety_reviewed") is not True:
-        with pytest.raises(GovernanceError, match="every model dataset"):
+        with pytest.raises(GovernanceError, match="human governance approval is not approved"):
             apply_chat_governance(manifest, governance)
         assert json.loads(manifest.read_text()) == original
     else:

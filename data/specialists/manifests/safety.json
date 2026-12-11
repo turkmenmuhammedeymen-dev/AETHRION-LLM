@@ -3,9 +3,9 @@
   "dataset_id": "safety-prepared-fd9e2ce9fbe4",
   "model_id": "safety",
   "modality": "text",
-  "training_allowed": true,
-  "owner_approval": true,
-  "privacy_reviewed": true,
+  "training_allowed": false,
+  "owner_approval": false,
+  "privacy_reviewed": false,
   "speaker_consent_reviewed": false,
   "dataset_path": "safety/dataset.npz",
   "dataset_sha256": "fd9e2ce9fbe472f46b0a8e8dfa32ae89bc4e64cc7ad4d8855094704fcf920fba",
@@ -20,8 +20,8 @@
       "license": "Owner-attested original project / Claude-generated material; rights review recorded 2026-11-26",
       "permitted_use": "AETHRION model training and evaluation; owner-attested, subject to technical and safety gates",
       "evidence_uri": "https://github.com/turkmenmuhammedeymen-dev/AETHRION-LLM/blob/main/docs/review/OWNER_DATA_REVIEW_ATTESTATION_2026-11-26.md",
-      "allow_training": true,
-      "privacy_reviewed": true
+      "allow_training": false,
+      "privacy_reviewed": false
     }
   ],
   "preparation": {
@@ -43,22 +43,23 @@
   "governance": {
     "schema": "aethrion-human-review-v1",
     "model_id": "safety",
-    "approval_status": "approved",
+    "approval_status": "pending",
     "author_role": "Project owner states material was generated for the project; Claude assistance disclosed",
     "authorship_attested": true,
     "first_party_origin_attested": true,
     "rights_holder_role": "Project owner (self-attested)",
     "rights_attested": true,
-    "source_rights_reviewed": true,
-    "privacy_reviewed": true,
-    "quality_reviewed": true,
-    "reviewer_role": "Project owner (self-attestation)",
-    "reviewed_at": "2026-11-26T18:06:46.491Z",
+    "source_rights_reviewed": false,
+    "privacy_reviewed": false,
+    "quality_reviewed": false,
+    "reviewer_role": "Pending independent qualified human review",
+    "reviewed_at": null,
     "evidence_uri": "https://github.com/turkmenmuhammedeymen-dev/AETHRION-LLM/blob/main/docs/review/OWNER_DATA_REVIEW_ATTESTATION_2026-11-26.md",
     "reviewed_records_sha256": "74c1ddd4f2d937e666cbe96cf9dbbac45d2ff7743b34335d6fc2377b0ed2106b",
     "speaker_consent_reviewed": false,
-    "safety_reviewed": true,
-    "owner_statement": "Project owner explicitly states all dataset materials were reviewed and verified and authorizes AETHRION development/training; see linked attestation."
+    "safety_reviewed": false,
+    "owner_statement": "Historical owner self-attestation only; it is not an independent review or current training authorization. Training remains blocked pending independent qualified human review."
   },
-  "dataset_status": "owner_reviewed_awaiting_technical_preflight"
+  "dataset_status": "pending_independent_human_review",
+  "safety_reviewed": false
 }

@@ -2349,7 +2349,7 @@
     },
     "automatic_approval": false
   },
-  "dataset_status": "owner_reviewed_awaiting_technical_preflight",
+  "dataset_status": "pending_independent_human_review",
   "governance": {
     "schema": "aethrion-human-review-v1",
     "model_id": "3d",
@@ -2363,11 +2363,11 @@
     "privacy_reviewed": false,
     "quality_reviewed": false,
     "reviewer_role": "Pending independent qualified human review",
-    "reviewed_at": "2026-11-26T18:06:46.491Z",
+    "reviewed_at": null,
     "evidence_uri": "https://github.com/turkmenmuhammedeymen-dev/AETHRION-LLM/blob/main/docs/review/OWNER_DATA_REVIEW_ATTESTATION_2026-11-26.md",
     "reviewed_records_sha256": "e3b083a4b997a11a006a38de55d8240246f034db811bfec591860a6585a96da4",
     "speaker_consent_reviewed": false,
     "safety_reviewed": false,
-    "owner_statement": "Project owner explicitly states all dataset materials were reviewed and verified and authorizes AETHRION development/training; see linked attestation."
+    "owner_statement": "Historical owner self-attestation only; it is not an independent review or current training authorization. Training remains blocked pending independent qualified human review."
   }
 }
