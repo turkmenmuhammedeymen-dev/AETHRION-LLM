@@ -128,3 +128,33 @@ This pass checked the pinned Hugging Face dataset cards, repository metadata and
 - Cosmos, Turkish Raw Text Cleaned, BellaTurca (all components), Turkish Court Decisions and YodaLingua: remain quarantined/pending.
 - No training manifest, approval flag, artifact or dataset content was changed by this review.
 - The next required evidence is a complete source-lineage inventory for Cosmos, Turkish Raw Text Cleaned and BellaTurca, plus written rights/consent evidence and a signed human legal/privacy decision for the relevant sources.
+
+
+## Third-pass source-lineage detail — 2026-12-11
+
+This pass read the pinned BellaTurca parent card and the public cards for its five named component repositories. It also compared the parent card's declared configurations with the parent repository's file tree. This is a technical source map only; no legal clearance is implied.
+
+### BellaTurca: component-level findings
+
+- **Parent-card/configuration mismatch:** the parent README describes five collections and links ForumSohbetleri as a separate repository. Its front matter lists Kitaplar under dataset_info, but Kitaplar is absent from the declared loadable configs and was not present as a folder in the inspected parent tree. The prose says the book corpus was excluded due to copyrighted material. Treat the Kitaplar metadata entry as stale/inconsistent metadata, not as evidence that books are part of the published parent files. Reconfirm against the exact pinned revision before any use.
+- **AkademikDerlem:** the card lists five components: makaleler, akademik-ozetler, medikal-makaleler, medikal-ozetler and Bilkent course writings. It names YÖK Açık Erişim and DergiPark as source channels for academic abstracts and provides article URLs/PDF URLs in records. This is not a per-item license manifest. Each item’s actual publication license, author/publisher permissions and any medical/patient information need review; “open access” alone is not a uniform reuse license.
+- **OzenliDerlem:** the card lists 11 topical components. It states that Havadis includes 11 named newspaper outlets (CNN Türk, Habertürk, Hürriyet, Milliyet, NTV Haber, Posta, Sabah, Sözcü, Star, T24 and Takvim); other subsets are said to come from at least 50 curated websites each. The card does not supply a complete domain-by-domain permission schedule in the reviewed text. Some categories include user comments/reviews. Require a complete URL/domain inventory, source terms and item-level rights evidence.
+- **ForumSohbetleri:** the separate card lists 11 forum sources: Donanım Arşivi, DonanımHaber, Forumum, İyiNet, Kadınlar Kulübü, Memurlar, Tahribat, Technopat Sosyal, TürkiyeForum, Wardom and Wmaracı. Records contain thread URLs and arrays of individual posts. These are user-generated contributions; public visibility and a collection-level CC BY-SA tag do not establish consent or the rights of every poster. Require forum terms, crawl authorization/rights evidence, privacy review and a takedown/removal process. Keep excluded.
+- **temiz-OSCAR:** the card lists four upstream OSCAR releases: OSCAR 2019, 2109, 2201 and 2301. The dataset card describes them as cleaned web crawls. Pin each upstream release and verify its applicable terms and source chain; the child collection’s CC BY-SA tag does not by itself resolve every crawled page's rights.
+- **temiz-mC4:** the card identifies uonlp/CulturaX as its source and describes the data as a cleaned Turkish split of CulturaX, itself based on mC4/web-crawl data. Pin the exact CulturaX revision and follow its upstream mC4 lineage and terms. The card's example shows concatenated web/news text with named public figures; this reinforces the need for content-quality, source attribution and privacy review.
+
+### Cosmos: source inventory limitation
+
+The pinned Cosmos card reports 9,075,453 rows, url and text fields, and collection from websites including forums, news and Wikipedia. The reviewed card and repository metadata do not provide a complete source-domain rights schedule. A complete host inventory and source-level terms review requires scanning the corpus URL column; that full-corpus scan has not been performed in this pass. Do not treat the top-level CC BY 4.0 tag as blanket proof of upstream rights.
+
+### Turkish Raw Text Cleaned: lineage inventory limitation
+
+The pinned card documents corpus and original_id fields and warns that upstream license restrictions may remain. A previously inspected sample row had corpus: "oscar", but this is not an exhaustive list of values. A complete corpus-value frequency table and row/shard-to-upstream mapping requires scanning all published shards; that scan has not been performed in this pass. Do not infer that the MIT tag can relicense upstream material.
+
+### Technical next steps and owner decisions
+
+**Engineering-side work still required:** (1) build a reproducible, read-only URL-host inventory for Cosmos; (2) scan all Turkish Raw Text shards for distinct corpus values and counts; (3) map those values to exact upstream dataset revisions and licenses; (4) record the exact upstream revision/terms for each BellaTurca component; and (5) add source-disjoint deduplication and privacy-review results before reconsideration.
+
+**Human-side decisions required after the evidence packet is assembled:** obtain written rights/permission evidence where applicable; decide whether CC BY-SA obligations are acceptable for the intended model weights/adapters and distribution; review personal/sensitive data and platform/user-generated content; document any required consent or legal basis; and record a named adult/qualified reviewer, date, scope and decision.
+
+**Status unchanged:** no source is approved for training. Cosmos, Turkish Raw Text Cleaned and every BellaTurca component remain quarantined/pending. No data was downloaded for training, no training was started, and no manifest or approval flag was changed by this pass.
