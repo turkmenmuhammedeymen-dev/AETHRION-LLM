@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AETHRION Model Review Dashboard</title>
+<style>
+:root{color-scheme:dark;font:15px/1.5 system-ui,sans-serif;background:#0b1020;color:#e9eefc}
+body{max-width:1100px;margin:36px auto;padding:0 18px}h1{letter-spacing:.02em}
+p,small{color:#aebbd6}.toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:20px 0}
+input,button{padding:10px 12px;border-radius:8px;border:1px solid #34415f;background:#151f36;color:inherit}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+article{background:#121b30;border:1px solid #2b3958;border-radius:12px;padding:15px}
+.status{font-weight:700}.blocked{color:#ffbd78}.ready{color:#8eddb4}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#c9d6f2}
+</style></head>
+<body>
+<h1>AETHRION · Model Review Dashboard</h1>
+<p>Bu panel kayıtları görüntüler; veri lisansını onaylamaz, insan incelemesi yapmaz ve eğitim/release başlatmaz.</p>
+<div class="toolbar"><label>Preflight JSON <input id="preflight" type="file" accept=".json,application/json"></label>
+<label>Review registry JSON <input id="reviews" type="file" accept=".json,application/json"></label></div>
+<p id="summary">Henüz rapor yüklenmedi.</p><section class="grid" id="models"></section>
+<h2>İnsan incelemesi kayıtları</h2><pre id="reviewOutput">Henüz kayıt yüklenmedi.</pre>
+<script>
+const $=id=>document.getElementById(id);
+async function read(file){return JSON.parse(await file.text())}
+$("preflight").addEventListener("change",async e=>{
+ const f=e.target.files[0];if(!f)return;const data=await read(f);
+ const models=data.models||[];$("summary").textContent=
+   `${data.ready_count??0} hazır · ${data.blocked_count??0} engelli · ${models.length} kayıt · eğitim başlatılmadı`;
+ $("models").replaceChildren(...models.map(row=>{
+  const card=document.createElement("article"),title=document.createElement("h3"),status=document.createElement("p"),reason=document.createElement("p");
+  title.textContent=row.model_id;status.textContent=row.status||"unknown";
+  status.className="status "+(row.ready?"ready":"blocked");reason.textContent=row.reason||"Ek engel kaydı yok.";
+  card.append(title,status,reason);return card;
+ }));
+});
+$("reviews").addEventListener("change",async e=>{
+ const f=e.target.files[0];if(!f)return;const data=await read(f);
+ $("reviewOutput").textContent=JSON.stringify(data,null,2);
+});
+</script></body></html>
