@@ -52,7 +52,7 @@ def test_release_requires_all_measured_benchmarks_and_thresholds(tmp_path, monke
     assert out["safety"].startswith("NOT released") and "false_negative_rate" in out["safety"]
     assert out["code"].startswith("NOT released: required benchmarks")
     assert out["asr"] == "owner decision: not released"
-    assert json.loads(manifest.read_text())["models"]["safety"]["status"] == "not_trained"
+    assert json.loads(manifest.read_text())["models"]["safety"]["status"] == "training_complete_not_released"
 
 
 def test_released_model_passes_native_registry(tmp_path, monkeypatch):
