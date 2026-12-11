@@ -369,7 +369,7 @@ class FamilyTrainingOrchestratorTests(unittest.TestCase):
             plan = {"model_id":"code","ready":True,"command":["python","-m","trainer"],
                     "checkpoint":"artifacts/code.pt","output_dir":"artifacts/code"}
             completed = type("Completed", (), {"returncode": 0})()
-            with patch("aethrion.train_family.preflight_model", return_value=plan), \\
+            with patch("aethrion.train_family.preflight_model", return_value=plan), \
                  patch("aethrion.train_family._run_forwarding_stop_signals", return_value=completed):
                 run_family(root, selected=["code"], execute=True)
             journal = next((root / "artifacts" / "sessions").glob("*.jsonl"))
