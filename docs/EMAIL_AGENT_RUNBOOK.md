@@ -1,5 +1,7 @@
 # AETHRION Mail Agent: running it (runbook)
 
+The Mail Agent is the 12th member of the AETHRION family (11 native models + this agent). It has no weights of its own: replies come from the native CHAT model, so it cannot be released before CHAT is.
+
 Architecture and CONNECT contracts: `CONNECT_EMAIL_AGENT_ARCHITECTURE.md`. This page covers the automatic
 inbox loop (`aethrion/email_poller.py`), its safety screening (`aethrion/email_screening.py`) and the headless
 runner (`aethrion/email_agent_runner.py`).
