@@ -26,7 +26,7 @@ Set AETHRION_SPACE_USERNAME and AETHRION_SPACE_PASSWORD under Space Secrets
 to enable authenticated access to local model inference. No model API keys
 are accepted or required.
 
-The Space provides a public, read-only 11-model training-readiness panel. It reports non-sensitive data-gate blockers without requiring inference authentication; it never starts training or writes checkpoints. A READY result is not a trained or released model.
+The AETHRION family has 12 members: 11 native models plus the Mail Agent (an agent running on the CHAT model). The Space provides a public, read-only 11-model training-readiness panel. It reports non-sensitive data-gate blockers without requiring inference authentication; it never starts training or writes checkpoints. A READY result is not a trained or released model.
 
 The chat model remains unavailable until its own trained checkpoint and
 matching tokenizer are installed and integrity-verified. Code, vision,

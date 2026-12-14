@@ -6,6 +6,9 @@
 
 ## Model family
 
+The family has **12 members: 11 native model programs plus the AETHRION Mail Agent** (the 12th member). The Mail Agent is an application agent, not a separate set of weights: it runs on the native CHAT model through AETHRION CONNECT, so it inherits CHAT's release gate and has its own safety screening ([runbook](docs/EMAIL_AGENT_RUNBOOK.md)). The audits and release gates below count the 11 trained models.
+
+
 AETHRION-BASE, CODE, VISION, IMAGE, ASR, TTS, VOCODER, 3D, RESEARCH, DOC and SAFE are separate model programs with independent artifacts and release gates. A feature remains unavailable until its own checkpoint, tokenizer/processor, training report, held-out evaluation, safety review, integrity hashes and human release approval are present.
 
 See [the native-only model-family specification](docs/NATIVE_ONLY_MODEL_FAMILY.md), [the roadmap](docs/ROADMAP.md), and [the product AI integration matrix](docs/PRODUCT_AI_INTEGRATION_MATRIX.md) for architecture, status and integration scope.
