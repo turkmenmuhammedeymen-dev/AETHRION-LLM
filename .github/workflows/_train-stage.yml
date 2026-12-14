@@ -22,8 +22,8 @@ jobs:
       MODELS: ${{ inputs.models }}
       AETHRION_BASE_AUDIT_HMAC_KEY: ${{ secrets.AETHRION_BASE_AUDIT_HMAC_KEY }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install AETHRION training dependencies (CPU-only torch)
@@ -37,7 +37,7 @@ jobs:
           python -u ci/train_on_runner.py --steps 250 --max-rounds 200 --session-timeout 1500 \
             --deadline-minutes 335 --fresh-on-stale \
             --report "training-summary-stage-${{ inputs.stage }}.json" --models "${selected[@]}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: training-summary-stage-${{ inputs.stage }}

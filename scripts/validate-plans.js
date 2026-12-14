@@ -12,6 +12,7 @@ for (const pl of p.plans || []) {
   if (!pl.limits || typeof pl.limits !== 'object') errs.push(pl.id + ': limits yok');
   if (!Array.isArray(pl.highlights) || !pl.highlights.length) errs.push(pl.id + ': highlights (kullanıcıya gösterilen özellikler) yok');
   if (!pl.price_label) errs.push(pl.id + ': price_label yok (fiyat belli değilse "Fiyat yakında")');
+  if (pl.id !== 'free' && pl.id !== 'member') { if (!Number.isInteger(pl.price_try) || pl.price_try <= 0) errs.push(pl.id + ': price_try (aylık TL, tam sayı) gerekli'); else if (!String(pl.price_label).includes('₺' + pl.price_try)) errs.push(pl.id + ': price_label tutarla uyuşmuyor (' + pl.price_label + ' / ₺' + pl.price_try + ')'); }
   if (pl.price !== null && pl.price !== undefined && pl.id !== 'free') errs.push(pl.id + ': fiyat koda yazılmaz; sağlayıcıda (Stripe/iyzico) tanımlanır, price=null olmalı');
 }
 const order = (p.plans || []).map(x => x.limits || {});

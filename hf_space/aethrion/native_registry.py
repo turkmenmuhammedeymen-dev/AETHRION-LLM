@@ -8,6 +8,8 @@ import math
 from pathlib import Path
 import re
 from typing import Any
+from datetime import datetime
+from urllib.parse import urlsplit
 
 
 FORMAT = "aethrion-native-model-family-v1"
@@ -42,6 +44,7 @@ _ALLOWED_ENTRY_KEYS = frozenset({
     "evaluation_report", "evaluation_report_sha256",
     "dataset_sha256", "release_approval", "quality_gate_passed", "safety_gate_passed",
     "model_card", "model_card_sha256", "status",
+    "checkpoint_uri", "training_report_uri", "training_steps",
 })
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -125,7 +128,7 @@ class NativeModelRegistry:
             raise NativeModelError(
                 f"Unsupported fields in {capability} model entry: " + ", ".join(sorted(extra))
             )
-        if entry.get("status") not in {"not_trained", "trained", "blocked"}:
+        if entry.get("status") not in {"not_trained", "training_complete_not_released", "trained", "blocked"}:
             raise NativeModelError(f"Invalid training status for {capability}.")
         architecture = entry.get("architecture")
         if not isinstance(architecture, str) or not architecture.strip() or ":" not in architecture:
@@ -142,6 +145,19 @@ class NativeModelRegistry:
         config = entry.get("model_config")
         if config is not None and (not isinstance(config, dict) or not config):
             raise NativeModelError(f"{capability}.model_config must be a non-empty object.")
+        if entry["status"] == "training_complete_not_released":
+            artifact_prefix = f"hf://models/vizyon2027/aethrion-artifacts/{capability}/"
+            if entry.get("checkpoint_uri") != artifact_prefix + "checkpoint_last.pt":
+                raise NativeModelError(f"Completed {capability} model requires its verified artifact checkpoint URI.")
+            if entry.get("training_report_uri") != artifact_prefix + "training_report.json":
+                raise NativeModelError(f"Completed {capability} model requires its training report URI.")
+            if type(entry.get("training_steps")) is not int or entry["training_steps"] <= 0:
+                raise NativeModelError(f"Completed {capability} model requires a positive training_steps value.")
+            for key in ("checkpoint_sha256", "dataset_sha256"):
+                if not entry.get(key):
+                    raise NativeModelError(f"Completed {capability} model requires {key}.")
+            if not isinstance(config, dict) or not config:
+                raise NativeModelError(f"Completed {capability} model requires model_config.")
         if entry["status"] == "trained":
             required_paths = ("checkpoint", "training_report", "evaluation_report", "model_card")
             required_hashes = ("checkpoint_sha256", "training_report_sha256",
@@ -260,12 +276,29 @@ class NativeModelRegistry:
                 raise NativeModelUnavailable(
                     f"{capability} evaluation report requires {flag}=true."
                 )
-        for key in ("reviewer", "reviewed_at", "approval_evidence_path",
-                    "approval_evidence_sha256"):
-            if not isinstance(evaluation.get(key), str) or not evaluation[key].strip():
-                raise NativeModelUnavailable(
-                    f"{capability} evaluation report is missing human review evidence: {key}."
-                )
+        reviewer = evaluation["reviewer"].strip()
+        reviewer_role = evaluation.get("reviewer_role")
+        review_evidence_uri = evaluation.get("safety_review_evidence_uri")
+        owner_decision = evaluation.get("owner_release_decision")
+        if evaluation.get("independent_safety_review_attested") is not True:
+            raise NativeModelUnavailable(f"{capability} requires an independent safety-review attestation.")
+        if not isinstance(reviewer_role, str) or "independent" not in reviewer_role.casefold() or "human" not in reviewer_role.casefold():
+            raise NativeModelUnavailable(f"{capability} reviewer role must identify an independent human reviewer.")
+        if not isinstance(owner_decision, dict) or not isinstance(owner_decision.get("owner"), str) or not owner_decision["owner"].strip():
+            raise NativeModelUnavailable(f"{capability} owner release decision identity is missing.")
+        if reviewer.casefold() == owner_decision["owner"].strip().casefold():
+            raise NativeModelUnavailable(f"{capability} project owner cannot be the independent safety reviewer.")
+        try:
+            reviewed_at = datetime.fromisoformat(evaluation["reviewed_at"].replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise NativeModelUnavailable(f"{capability} independent review timestamp is invalid.") from exc
+        if reviewed_at.tzinfo is None or reviewed_at.utcoffset() is None:
+            raise NativeModelUnavailable(f"{capability} independent review timestamp must include a timezone.")
+        if not isinstance(review_evidence_uri, str) or not review_evidence_uri.strip():
+            raise NativeModelUnavailable(f"{capability} independent safety-review evidence URI is missing.")
+        evidence_uri = urlsplit(review_evidence_uri.strip())
+        if evidence_uri.scheme != "https" or not evidence_uri.hostname or evidence_uri.username or evidence_uri.password:
+            raise NativeModelUnavailable(f"{capability} independent safety-review evidence URI must be HTTPS.")
         benchmark_results = evaluation.get("benchmarks")
         required_benchmarks = REQUIRED_BENCHMARKS.get(capability, set())
         if not isinstance(benchmark_results, dict) or not required_benchmarks.issubset(benchmark_results):

@@ -2,7 +2,7 @@
 
 **Intelligence Without Limits.** AETHRION-LLM is a from-scratch model research and engineering project. Its native inference policy is local-only: AETHRION models must be initialized and trained by this project. It does not load third-party pretrained weights or silently fall back to hosted model APIs.
 
-> **Verified status (2026-11-30):** A CPU preflight run ([Actions #68](https://github.com/turkmenmuhammedeymen-dev/AETHRION-LLM/actions/runs/46463456793)) passed the approval and artifact-hash checks for all ten specialist families, but explicitly did not start training; the training job was skipped by its opt-in trigger. A separate 2026-11-30 session report records ten specialists as training-complete/not-released. However, `models/manifest.json` still marks all 11 model families `not_trained`, and no model is release-ready. CHAT/BASE has a separate governance, candidate and training path; its checkpoint and evaluation state must be verified independently. Specialist datasets remain small pilot sets, not production-scale corpora. Passing software tests or a preflight is not evidence of trained-model capability.
+> **Verified status (2026-12-11):** The private artifact repository contains training reports and checkpoints for all eleven model IDs. Ten specialist reports (CODE, VISION, IMAGE, ASR, TTS, 3D, RESEARCH, DOC, SAFE and VOCODER) state `training_complete_not_released`; their checkpoint SHA-256 sidecars match the report values, and their report dataset hashes match the corresponding specialist manifests. These are small CPU pilot runs on small datasets (for example, CODE has 163 records and VISION 360); they are not comparable to a multi-billion-parameter foundation model or evidence of production capability. CHAT is `blocked`: there is no approved `data/specialists/manifests/chat.json`, its progress record says `interrupted`, and its checkpoint sidecar does not match its training report. The checkpoint binaries have not yet been independently downloaded and re-hashed in this audit. No evaluation reports exist and no model is release-ready. The remaining release path requires independent safety review, held-out benchmarks, integrity verification and explicit owner release decisions. Passing software tests or a preflight is not evidence of production capability.
 
 ## Model family
 
@@ -20,15 +20,34 @@ The GitHub Actions repository secrets used by deployment/training are `HF_TOKEN`
 
 ## Data governance and training
 
-Only use material you own, public-domain material, or sources whose terms and rights explicitly permit the intended machine-learning training use. Preserve source URLs, licenses, attribution, provenance and SHA-256 hashes. Review privacy and consent; speech datasets require speaker-consent evidence. Dataset-level license labels do not automatically clear embedded third-party web pages, recordings, images, code repositories or 3D assets.
+AETHRION's current data policy permits only first-party, owner-authored
+material. Do not download, prepare, or train on third-party datasets, including
+public-domain or openly licensed corpora. For each owner-authored source,
+preserve documented authorship, rights-holder role, provenance and SHA-256
+hashes. Review privacy and quality; speech data additionally requires explicit
+speaker consent for the intended model objective. Automated checks validate
+recorded evidence but do not make legal or consent decisions.
 
-Keep raw data, prepared corpora, NPZ datasets, tokenizers, checkpoints and private evaluation material outside Git unless a separately reviewed release policy explicitly permits publication. Each specialist manifest is independently checked for first-party origin, rights, privacy, quality and safety evidence. The current pilot datasets are not approved for training: see [the 2026-11-25 dataset governance reconciliation](docs/review/DATASET_RECONCILIATION_2026-11-25.md). The BASE corpus gate remains closed until its prepared corpus, tokenizer and provenance report are present. Automated checks validate recorded evidence; they do not make legal decisions.
+Keep raw data, prepared corpora, NPZ datasets, tokenizers, checkpoints and
+private evaluation material outside Git unless a separately reviewed release
+policy explicitly permits publication. Each specialist manifest is independently
+checked for first-party origin, rights, privacy, quality and safety evidence.
+The current pilot datasets are not approved for training; see
+[the 2026-11-25 dataset governance reconciliation](docs/review/DATASET_RECONCILIATION_2026-11-25.md).
+The BASE corpus gate remains closed until its prepared corpus, tokenizer and
+provenance report are present. The training gate must remain closed until each
+dataset and every required source review has been genuinely approved.
+
+Specialist test fixtures are explicitly marked test-only and are validated in
+schema/integrity mode without training approval; production preflight continues
+to require the full source-rights and human-approval checks. Automated checks
+validate recorded evidence; they do not make legal or consent decisions.
 
 BASE pretraining, instruction tuning and each specialist training stage have separate data and evaluation requirements. Training reports are not releases. Do not represent a smoke test or synthetic fixture as production training data.
 
 ## Checkpoints and model artifacts
 
-No model is currently marked trained or released in `models/manifest.json`. Private artifact-repository files and checkpoint filenames alone do not establish that a checkpoint is valid, complete, evaluated or releasable. The deployed Space intentionally excludes unapproved checkpoints. Do not fabricate placeholder weights or change model status until genuine artifacts pass integrity and evaluation gates.
+No model is marked `trained` or released in `models/manifest.json`. Ten entries now distinguish `training_complete_not_released` from `not_trained`; CHAT is `blocked` on an artifact integrity discrepancy. Private artifact-repository files and checkpoint filenames alone do not establish that a checkpoint is valid, complete, evaluated or releasable. The deployed Space intentionally excludes unapproved checkpoints. Do not fabricate placeholder weights or change a model to `trained` until genuine artifacts pass integrity, evaluation and safety gates.
 
 ## Development and tests
 
@@ -38,6 +57,8 @@ Install:
 ```bash
 python -m pip install --upgrade pip
 python -m pip install -e ".[api,visual,documents,space,data]"
+
+See [Native Assistant API](docs/ASSISTANT_API.md) for authenticated text routing and its fail-closed behavior.
 ```
 
 Run tests:

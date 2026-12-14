@@ -11,10 +11,7 @@ models/manifest.example.json and validated by aethrion/native_registry.py.
 Only local, trained, non-empty artifacts with matching SHA-256 hashes can be
 resolved. A missing model is unavailable; there is no fallback.
 
-The current model manifest is a template. Every specialist is marked
-not_trained. Do not change a model to trained until its architecture,
-licensed dataset, processor/tokenizer, checkpoint, evaluation results, and
-safety report are all present and reviewed.
+The current manifest distinguishes ten `training_complete_not_released` entries from one `blocked` CHAT entry. These states are not inference-ready. Do not change a model to `trained` until its checkpoint and training report hashes match, its architecture and processor/tokenizer are present, required held-out benchmarks pass, and genuine independent safety-review evidence is recorded.
 
 See docs/NATIVE_ONLY_MODEL_FAMILY.md for the model-family plan and release
 criteria. The existing document extraction/creation utilities are deterministic

@@ -1,0 +1,63 @@
+name: AETHRION open base training
+
+# Trains the from-scratch base LM on the open-license corpus. Chained sequential segments resume from the private
+# artifact repo. Never releases anything: reports status training_*_not_released with measured held-out loss.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["data/open-train"]
+
+permissions:
+  contents: read
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        segment: [1, 2, 3]
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install numpy huggingface_hub pyarrow pytest
+      - run: python -m pytest -q tests/test_train_open_base.py
+      - name: Corpus (deterministic re-fetch of the pinned snapshot)
+        run: python scripts/fetch_open_corpus.py --out data/open/trwiki --max-bytes 150000000
+      - name: Resume state
+        if: env.HF_TOKEN != ''
+        run: |
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi, snapshot_download
+          api = HfApi(token=os.environ["HF_TOKEN"]); repo = api.whoami()["name"] + "/aethrion-artifacts"
+          try:
+              snapshot_download(repo, repo_type="model", allow_patterns=["open_base/*"], local_dir="artifacts_dl", token=os.environ["HF_TOKEN"])
+              import shutil; shutil.copytree("artifacts_dl/open_base", "artifacts/open_base", dirs_exist_ok=True); print("resumed state")
+          except Exception as exc:
+              print("no previous state:", type(exc).__name__)
+          PY
+      - name: Train
+        run: python scripts/train_open_base.py --corpus data/open/trwiki --out artifacts/open_base --preset cpu --max-minutes 310
+      - uses: actions/upload-artifact@v7
+        with:
+          name: open-base-report-${{ matrix.segment }}
+          path: artifacts/open_base/training_report.json
+      - name: Upload checkpoint and report (private repo)
+        if: env.HF_TOKEN != ''
+        run: |
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+          api = HfApi(token=os.environ["HF_TOKEN"]); repo = api.whoami()["name"] + "/aethrion-artifacts"
+          assert getattr(api.repo_info(repo, repo_type="model"), "private", False)
+          api.upload_folder(folder_path="artifacts/open_base", repo_id=repo, repo_type="model", path_in_repo="open_base",
+                            commit_message="open_base segment ${{ matrix.segment }} (not released)")
+          PY

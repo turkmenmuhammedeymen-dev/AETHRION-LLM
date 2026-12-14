@@ -45,11 +45,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out the exact CI-verified source revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install data validation dependencies
@@ -79,11 +79,11 @@ jobs:
       MODEL_SELECTION: ${{ inputs.model || 'all-specialists' }}
     steps:
       - name: Check out the exact CI-verified source revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install AETHRION training dependencies
@@ -114,7 +114,7 @@ jobs:
             --models "${selected_models[@]}"
       - name: Upload training summary (not a release)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: aethrion-specialist-training-summary
           path: aethrion-specialist-training-summary.json

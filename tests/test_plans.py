@@ -40,13 +40,29 @@ class PackagesViewTests(unittest.TestCase):
         self.assertIn("giriş yapmalısın", out)
         self.assertIn("henüz yok", out)  # hiçbir model released değil
         self.assertIn("Hesabın: **ali**", render_packages(plans, set(), "ali"))
-        self.assertIn(LOGIN_URL, choose_plan("pro", None))
-        self.assertIn("henüz etkin değil", choose_plan("pro", "ali"))
+        open_plans={**plans, "enforcement": {"accounts": True, "enforced_limits": sorted({k for pl in plans["plans"] for k in pl["limits"]})}}
+        self.assertIn(LOGIN_URL, choose_plan("pro", None, open_plans))
+        self.assertIn("henüz etkin değil", choose_plan("pro", "ali", open_plans))
 
     def test_released_model_is_listed_active(self):
         from aethrion.packages import render_packages, load_plans
         out = render_packages(load_plans(), {"chat"}, "ali")
         self.assertIn("Şu an açık modeller: chat", out)
+
+
+
+class SaleGateTests(unittest.TestCase):
+    def test_sale_closed_by_default(self):
+        from aethrion.packages import load_plans, sale_status, choose_plan
+        plans = load_plans()
+        self.assertFalse(sale_status(plans)[0])
+        self.assertIn("Satış kapalı", choose_plan("pro", "ali"))
+
+    def test_sale_needs_every_limit_enforced(self):
+        from aethrion.packages import load_plans, sale_status
+        plans = load_plans()
+        plans["enforcement"] = {"accounts": True, "enforced_limits": ["messages_per_day"]}
+        self.assertFalse(sale_status(plans)[0])
 
 
 if __name__ == "__main__":

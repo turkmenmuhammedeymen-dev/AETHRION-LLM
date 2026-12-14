@@ -7,6 +7,12 @@ sdk: gradio
 sdk_version: 5.49.1
 app_file: app.py
 pinned: false
+hf_oauth: true
+hf_oauth_expiration_minutes: 480
+hf_oauth_scopes:
+  - read-repos
+  - write-repos
+  - write-discussions
 ---
 
 # AETHRION-LLM
@@ -55,11 +61,11 @@ manifests reference the 2026-11-26 owner self-attestation; technical data gates,
 asset validation, held-out evaluation and release review remain independent
 requirements.
 
-## Current status (2026-11-26)
+## Current status (2026-12-11)
 
-All eleven model registry entries remain NOT_TRAINED and NOT_RELEASED. The ten specialist manifests carry the project-owner self-attestation recorded on 2026-11-26, and the latest read-only Space check reported those ten data gates READY. CHAT/BASE remains BLOCKED in the read-only preflight because its prepared corpus, tokenizer and provenance artifacts are not present in the preflight filesystem; the owner-only training session separately attempts the signed BASE preparation step and can still fail its own checks. READY is not a trained model, production-quality dataset, or release decision. The owner attestation is not an independent legal audit.
+Ten model artifact reports state `training_complete_not_released`; their checkpoint SHA-256 sidecars match the report values. CHAT is BLOCKED because its checkpoint sidecar hash differs from the training report and its progress record says `interrupted`. The checkpoint binaries have not yet been independently downloaded and re-hashed in this audit. The native manifests now distinguish training completion from release readiness; none of these statuses enables inference. The existing project-owner data attestation is not an independent safety review.
 
-The latest private-artifact evaluation on 2026-11-26 found that the CODE checkpoint does not match the current dataset manifest, so the integrity/evaluation audit exited with failure. Other checkpoint evaluation outputs are synthetic held-out measurements only, not a release decision. Private artifact files do not establish training approval or release readiness. The Space deployment includes the current code and dataset manifests, but unapproved model checkpoints are intentionally removed from the Space. No model is approved for release.
+No `evaluation_report.json` files are present in the private artifact repository. Several model families also lack implemented release benchmarks. The private artifact repository remains separate from the deployed Space, and unapproved checkpoints are intentionally excluded from the Space. No model is approved for release.
 
 The metrics recorded in `docs/RELEASE_THRESHOLDS.md` are pilot measurements, not proof of production capability. SAFETY and RESEARCH are below their proposed thresholds; CODE's next-token accuracy is not executable code-task success. Real-world evaluations are missing for several modalities. A synthetic preflight, passing CI, a checkpoint filename or a successful training session does not establish model quality or release readiness.
 
@@ -68,3 +74,11 @@ The metrics recorded in `docs/RELEASE_THRESHOLDS.md` are pilot measurements, not
 The owner-only panel can run one bounded, resumable, data-gate-checked training session only after the relevant family passes the documented approval gate. It does not bypass dataset approvals or release gates. For private checkpoint synchronization, configure the Space secret `HF_TOKEN` with write access to the private `vizyon2027/aethrion-artifacts` model repository and the Space variable `AETHRION_ARTIFACT_REPO=vizyon2027/aethrion-artifacts`. Add secrets only in Hugging Face Space Settings → Variables and secrets. The GitHub Actions workflow separately requires its own repository secrets. A healthy Gradio endpoint does not prove that private artifact synchronization is configured.
 
 The chat model remains unavailable until its own trained checkpoint and matching tokenizer are installed and integrity-verified. Code, vision, image-generation, ASR, TTS, 3D, research, document-intelligence and safety specialists are separate first-party model programs and remain unavailable until each one is independently trained and passes its release gates.
+
+Hugging Face OAuth is used for publishing pull requests to the owner Space.
+Publishing is restricted to the verified `vizyon2027` account, the Space OAuth
+token must have `read-repos`, `write-repos` and `write-discussions` scopes, and
+uploads are limited to `app.py`, `README.md` and `requirements.txt`. Publishing
+always opens a pull request rather than writing directly to the default branch.
+The OAuth token is never displayed or logged. GitHub publishing remains a
+separate GitHub-authorized workflow.

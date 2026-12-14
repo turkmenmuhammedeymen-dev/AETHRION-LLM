@@ -264,7 +264,7 @@ class TrainingUtilityTests(unittest.TestCase):
                 "source_id": "synthetic-test-fixture",
                 "path": "fixture.txt",
                 "license": "Synthetic test fixture",
-                "permitted_uses": "machine-learning training for unit-test fixture only",
+                "permitted_uses": "machine-learning training permitted for this unit-test fixture",
                 "allow_training": True
             }]}), encoding="utf-8")
             command = [
@@ -306,7 +306,7 @@ class TrainingUtilityTests(unittest.TestCase):
                     "source_id": f"synthetic-test-fixture-{source_index}",
                     "path": filename,
                     "license": "Synthetic test fixture",
-                    "permitted_uses": "machine-learning training for unit-test fixture only",
+                    "permitted_uses": "machine-learning training permitted for this unit-test fixture",
                     "allow_training": True,
                 })
             dataset_manifest = work / "dataset_manifest.json"
@@ -328,6 +328,7 @@ class TrainingUtilityTests(unittest.TestCase):
                     "reviewer_role": "unit-test reviewer",
                     "reviewed_at": "2026-01-01T00:00:00Z",
                     "evidence_uri": "unit-test://human-review",
+                    "safety_reviewed": True,
                 }
             }), encoding="utf-8")
             source_manifest = work / "sources.json"

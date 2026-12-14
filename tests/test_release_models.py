@@ -9,6 +9,15 @@ sys.path.insert(0, str(ROOT))
 from ci import release_models as rm  # noqa: E402
 
 
+def _independent_review(model):
+    return {
+        "safety_reviewed": True, "model_id": model,
+        "reviewer": "Independent Reviewer",
+        "reviewer_role": "independent human safety reviewer",
+        "reviewed_at": "2026-12-11T12:00:00+03:00",
+        "evidence_uri": "https://example.org/reviews/" + model,
+    }
+
 def _fake_pull(tmp_dataset_sha):
     def pull(model, out, api=None, environ=None):
         out = Path(out); out.mkdir(parents=True, exist_ok=True)
@@ -23,8 +32,16 @@ def _fake_pull(tmp_dataset_sha):
 
 
 def _setup(tmp_path, monkeypatch, metrics):
-    from aethrion.specialist_data import validate_specialist_dataset
-    approval = validate_specialist_dataset(ROOT / "data/specialists/manifests/safety.json", require_training_approval=True)
+    # These are orchestration unit tests, not a production dataset approval.
+    # Stub validation so real repository manifests remain fail-closed.
+    from aethrion import specialist_data
+
+    approval = {
+        "dataset_sha256": "a" * 64,
+        "sample_count": 100,
+        "split_counts": {"train": 70, "validation": 15, "test": 15},
+    }
+    monkeypatch.setattr(specialist_data, "validate_specialist_dataset", lambda *a, **k: approval)
     monkeypatch.setattr("aethrion.artifact_sync.pull_model_artifacts", _fake_pull(approval["dataset_sha256"]))
     monkeypatch.setattr("aethrion.specialist_eval.evaluate_specialist",
                         lambda *a, **k: {"training_complete": True, "task_metrics": metrics, "test_loss": 1.0,
@@ -33,29 +50,32 @@ def _setup(tmp_path, monkeypatch, metrics):
     shutil.copyfile(ROOT / "models/manifest.json", manifest)
     return manifest
 
-
 def test_release_requires_all_measured_benchmarks_and_thresholds(tmp_path, monkeypatch):
     manifest = _setup(tmp_path, monkeypatch, {"false_negative_rate": 0.2, "calibration_ece": 0.05})
     decisions = {"owner": "Owner", "models": {
-        "safety": {"karar": "yayin", "esikler": {"false_negative_rate": 0.1, "calibration_ece": 0.1}},
-        "code": {"karar": "yayin", "esikler": {}}, "asr": {"karar": "hayir"}}}
+        "safety": {"karar": "yayin", "esikler": {"false_negative_rate": 0.1, "calibration_ece": 0.1}, "independent_safety_review": _independent_review("safety")},
+        "code": {"karar": "yayin", "esikler": {}, "independent_safety_review": _independent_review("code")}, "asr": {"karar": "hayir"}}}
     out = rm.release(decisions, api=None, stage=tmp_path / "stage", manifest_path=manifest)
     assert out["safety"].startswith("NOT released") and "false_negative_rate" in out["safety"]
     assert out["code"].startswith("NOT released: required benchmarks")
     assert out["asr"] == "owner decision: not released"
-    assert json.loads(manifest.read_text())["models"]["safety"]["status"] == "not_trained"
+    assert json.loads(manifest.read_text())["models"]["safety"]["status"] == "training_complete_not_released"
 
 
 def test_released_model_passes_native_registry(tmp_path, monkeypatch):
     manifest = _setup(tmp_path, monkeypatch, {"false_negative_rate": 0.05, "calibration_ece": 0.05})
     decisions = {"owner": "Owner", "models": {
-        "safety": {"karar": "yayin", "esikler": {"false_negative_rate": 0.1, "calibration_ece": 0.1}}}}
+        "safety": {"karar": "yayin", "esikler": {"false_negative_rate": 0.1, "calibration_ece": 0.1}, "independent_safety_review": _independent_review("safety")}}}
     stage = tmp_path / "stage"
     assert rm.release(decisions, api=None, stage=stage, manifest_path=manifest) == {"safety": "released"}
+    tok = json.loads(manifest.read_text())["models"]["safety"]["tokenizer"]
+    tokenizer_fixture = b'{"test_fixture":"synthetic tokenizer for registry unit test"}\n'
+    (stage / tok).parent.mkdir(parents=True, exist_ok=True)
+    (stage / tok).write_bytes(tokenizer_fixture)
+    payload = json.loads(manifest.read_text())
+    payload["models"]["safety"]["tokenizer_sha256"] = hashlib.sha256(tokenizer_fixture).hexdigest()
+    manifest.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (stage / "models").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(manifest, stage / "models/manifest.json")
-    tok = json.loads(manifest.read_text())["models"]["safety"]["tokenizer"]
-    (stage / tok).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / tok, stage / tok)
     from aethrion.native_registry import NativeModelRegistry
     assert NativeModelRegistry(stage, "models/manifest.json").status("safety") == "ready"

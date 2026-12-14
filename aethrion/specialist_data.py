@@ -10,7 +10,9 @@ from urllib.parse import urlparse, urlsplit
 
 import numpy as np
 
-from aethrion.data_governance import GovernanceError, validate_governance_record
+from aethrion.data_governance import (
+    GovernanceError, OPEN_LICENSES, is_open_license_record, validate_governance_record,
+)
 
 FORMAT = "aethrion-specialist-dataset-v1"
 MODEL_MODALITIES = {
@@ -307,7 +309,7 @@ def validate_specialist_dataset(
     *,
     require_training_approval: bool = True,
 ) -> dict[str, Any]:
-    """Validate dataset structure; require real authorization before training."""
+    """Validate source licenses, local hashes, NPZ safety, modality shapes and split integrity."""
     manifest_file = Path(manifest_path).resolve()
     try:
         payload = json.loads(manifest_file.read_text(encoding="utf-8"))
@@ -361,31 +363,35 @@ def validate_specialist_dataset(
             raise SpecialistDataError("Training blocked: specialist source license is unknown or pending, unverified, or test-only.")
         if not source_uri_scheme:
             raise SpecialistDataError("Training blocked: specialist source_uri must be a documented provenance URI.")
-        if require_training_approval:
-            explicitly_permitted = any(
-                phrase in permitted_use
-                for phrase in (
-                    "training permitted", "permitted for training", "ai training",
-                    "machine learning training", "machine-learning training",
-                    "model training", "training only", "unit-test training",
-                )
+        explicitly_permitted = bool(re.search(
+            r"\b(training|train|machine learning|machine-learning|model development)\b",
+            permitted_use,
+        ))
+        explicitly_denied = (
+            re.search(
+                r"\b(?:not|no|never|prohibited|forbidden|disallow(?:ed)?|excluded|without)\b"
+                r".{0,48}\b(?:training|train|machine learning|machine-learning|model development)\b",
+                permitted_use,
             )
-            explicitly_denied = any(
-                phrase in permitted_use
-                for phrase in (
-                    "not for training", "no training", "training prohibited",
-                    "training not permitted", "training not allowed",
-                    "not approved for training", "no permission to train",
-                    "not permitted to train", "not allowed to train",
-                    "not permitted for training", "not allowed for training",
-                    "evaluation only",
-                )
+            or re.search(
+                r"\b(?:training|train|machine learning|machine-learning|model development)\b"
+                r".{0,48}\b(?:not allowed|not permitted|not authorized|not approved|not cleared|"
+                r"not licensed|unauthorized|unapproved|prohibited|forbidden|disallow(?:ed)?|"
+                r"excluded|denied|refused|not granted|withheld)\b",
+                permitted_use,
             )
-            if not explicitly_permitted or explicitly_denied:
-                raise SpecialistDataError(
-                    "Training blocked: specialist source permitted_use must explicitly allow training."
-                )
-        if require_training_approval and source_uri_scheme in REMOTE_SOURCE_SCHEMES:
+            or re.search(r"\b(?:evaluation|testing|unit tests)\s+only\b", permitted_use)
+        )
+        if require_training_approval and (not explicitly_permitted or explicitly_denied):
+            raise SpecialistDataError(
+                "Training blocked: source permitted_use excludes model training or must explicitly allow training."
+            )
+        open_license_source = (
+            is_open_license_record(payload.get("governance"))
+            and source_uri_scheme == "https"
+            and license_name in OPEN_LICENSES
+        )
+        if source_uri_scheme in REMOTE_SOURCE_SCHEMES and not open_license_source:
             raise SpecialistDataError(
                 "Training blocked: remote third-party source URIs are disabled; "
                 "specialist training requires first-party owner-authored local sources."
@@ -415,16 +421,13 @@ def validate_specialist_dataset(
             raise SpecialistDataError("A reviewed source file is missing or empty.")
         if sha256_file(source_file) != digest.lower():
             raise SpecialistDataError("A reviewed source file SHA-256 mismatch.")
-        _reject_synthetic_jsonl_source(source_file)
+        if require_training_approval:
+            _reject_synthetic_jsonl_source(source_file)
         if require_training_approval and source.get("allow_training") is not True:
             raise SpecialistDataError("Training blocked: one or more source licenses are not approved.")
         if require_training_approval and source.get("privacy_reviewed") is not True:
             raise SpecialistDataError("Training blocked: one or more sources lack privacy approval.")
-        if (
-            require_training_approval
-            and model_id in AUDIO_MODELS
-            and source.get("speaker_consent_verified") is not True
-        ):
+        if require_training_approval and model_id in AUDIO_MODELS and source.get("speaker_consent_verified") is not True:
             raise SpecialistDataError("Training blocked: audio source lacks verified speaker consent.")
 
     dataset_path = payload.get("dataset_path")

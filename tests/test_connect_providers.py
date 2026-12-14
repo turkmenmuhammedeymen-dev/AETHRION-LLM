@@ -3,7 +3,8 @@ import unittest
 from aethrion.connect.contracts import (
     ConnectorCredentialExpired, ConnectorPrincipal, ConnectorRequest, Operation,
 )
-from aethrion.connect.google_workspace import GoogleWorkspaceAdapter, MicrosoftGraphAdapter
+from aethrion.connect.contracts import ConnectorError
+from aethrion.connect.google_workspace import GoogleWorkspaceAdapter, MicrosoftCalendarAdapter, MicrosoftGraphAdapter
 from aethrion.connect.oauth import OAuthManager
 from aethrion.connect.providers.gmail import GmailAdapter
 from aethrion.connect.registry import ConnectorRegistry
@@ -30,6 +31,56 @@ class FakeHTTP:
     def request(self, method, url, **kwargs):
         self.calls.append((method, url, kwargs))
         return self.responses.pop(0)
+
+
+class OutlookCalendarTests(unittest.TestCase):
+    def run_action(self, http, operation, action, payload):
+        return MicrosoftCalendarAdapter(client=http).execute(
+            operation=operation, action=action, payload=payload,
+            credential={"access_token": "tok"}, user_id="u1")
+
+    def test_create_event_maps_to_graph_shape(self):
+        http = FakeHTTP([FakeResponse(payload={"id": "e1"})])
+        self.run_action(http, Operation.MODIFY, "create_event", {
+            "summary": "Toplantı", "description": "Gündem", "location": "Ofis",
+            "start": {"dateTime": "2026-12-12T10:00:00", "timeZone": "Europe/Istanbul"},
+            "end": {"dateTime": "2026-12-12T11:00:00"}, "attendees": [{"email": "a@b.co"}]})
+        method, url, kw = http.calls[0]
+        self.assertEqual((method, url), ("POST", "https://graph.microsoft.com/v1.0/me/events"))
+        body = kw["json"]
+        self.assertEqual(body["subject"], "Toplantı")
+        self.assertEqual(body["end"]["timeZone"], "UTC")
+        self.assertEqual(body["attendees"][0]["emailAddress"]["address"], "a@b.co")
+
+    def test_create_event_requires_summary_start_end(self):
+        with self.assertRaises(ConnectorError):
+            self.run_action(FakeHTTP(), Operation.MODIFY, "create_event", {"summary": "x"})
+
+    def test_list_filter_rejects_injection_and_accepts_iso(self):
+        with self.assertRaises(ConnectorError):
+            self.run_action(FakeHTTP(), Operation.READ, "list_events", {"timeMin": "2026-01-01' or 1 eq 1 or '"})
+        http = FakeHTTP([FakeResponse(payload={"value": []})])
+        self.run_action(http, Operation.READ, "list_events", {"timeMin": "2026-12-11T00:00:00Z", "limit": 500})
+        params = http.calls[0][2]["params"]
+        self.assertEqual(params["$top"], 100)
+        self.assertIn("end/dateTime ge '2026-12-11T00:00:00Z'", params["$filter"])
+
+    def test_update_delete_and_wrong_operation(self):
+        http = FakeHTTP([FakeResponse(payload={}), FakeResponse(status=204, content=b"")])
+        self.run_action(http, Operation.MODIFY, "update_event", {"event_id": "AAMk-1_=", "summary": "Yeni"})
+        self.assertEqual(http.calls[0][0], "PATCH"); self.assertIn("AAMk-1_%3D", http.calls[0][1])
+        self.run_action(http, Operation.DELETE, "delete_event", {"event_id": "e1"})
+        self.assertEqual(http.calls[1][0], "DELETE")
+        with self.assertRaises(ConnectorError):
+            self.run_action(FakeHTTP(), Operation.READ, "delete_event", {"event_id": "e1"})
+        with self.assertRaises(ConnectorError):
+            self.run_action(FakeHTTP(), Operation.MODIFY, "create_event", {"summary": "x", "start": {"dateTime": "2026-12-12T10:00"}, "end": {"dateTime": "2026-12-12T11:00"}, "colour": "red"})
+
+    def test_scope_allowlist_covers_every_action(self):
+        from aethrion.connect.service import ACTION_SCOPES
+        for action in ("list_events", "create_event", "update_event", "delete_event"):
+            self.assertIn(("outlook_calendar", action), ACTION_SCOPES)
+
 
 
 class ProviderAdapterTests(unittest.TestCase):
@@ -149,7 +200,7 @@ class ProviderAdapterTests(unittest.TestCase):
             service = build_connect_service(store=store, http_client=FakeHTTP())
             self.assertEqual(
                 set(service.registry.available()),
-                {"gmail", "outlook", "google_calendar", "google_drive", "imap_smtp"},
+                {"gmail", "outlook", "google_calendar", "outlook_calendar", "google_drive", "imap_smtp"},
             )
 
     def test_provider_401_is_typed_as_expired_credential(self):

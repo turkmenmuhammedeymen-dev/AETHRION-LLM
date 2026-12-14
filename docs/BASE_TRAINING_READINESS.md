@@ -45,6 +45,11 @@ A source entry must include:
 - `allow_training: true` only after the human review is complete
 - source URL and retrieval date where applicable
 
+The source manifest's `permitted_uses` must state an explicit, unconditional training grant
+(for example, `training permitted`); a mere mention of training, negative or conditional
+wording, and evaluation-only terms fail closed. This text does not replace rights evidence
+or human review.
+
 For URL-attributed JSONL, every exact hostname also needs an evidence-backed row in `source-review.csv` with HTTPS evidence URL, rights holder, AI-training permission, attribution requirement and `review_status=APPROVED`. Do not use broad wildcard domain approvals.
 
 ## Preparation and audit

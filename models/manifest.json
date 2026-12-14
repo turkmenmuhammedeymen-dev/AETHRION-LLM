@@ -14,7 +14,12 @@
       },
       "checkpoint": "artifacts/models/chat/checkpoint_last.pt",
       "tokenizer": "artifacts/models/chat/tokenizer.json",
-      "status": "not_trained"
+      "status": "blocked",
+      "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/chat/checkpoint_last.pt",
+      "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/chat/training_report.json",
+      "training_steps": 2999,
+      "dataset_sha256": "02dd9c13b0278b591b5591e792a4b1c705f96872fab26db2285022cf6561f237",
+      "tokenizer_sha256": "5534cf1b0de0e4df1c7d7db77de1fb8d9924a4479945a4e9f77824f8051ac984"
     },
     "code": {
       "architecture": "aethrion.code_model:AETHRIONCodeLM",
@@ -28,7 +33,13 @@
       },
       "checkpoint": "artifacts/models/code/checkpoint_last.pt",
       "tokenizer": "artifacts/models/code/tokenizer.json",
-      "status": "not_trained"
+      "status": "training_complete_not_released",
+      "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/code/checkpoint_last.pt",
+      "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/code/training_report.json",
+      "training_steps": 2000,
+      "checkpoint_sha256": "7ee3fb2c039dca09d12b5f7ec64e381d36b7d4114bdc0dc2244bde0baa93dcd7",
+      "dataset_sha256": "1cbfc59eef323a3fe3d9e0ee84de5a12b415bf09d2e9c8ed091c068d179c6f50",
+      "tokenizer_sha256": "2f33ad7eef843da2c54d35546af61aaadac2ebf2a3c7d19459658e5331eeb174"
     },
     "vision": {
       "architecture": "aethrion.vision_model:AETHRIONVision",
@@ -45,8 +56,14 @@
       },
       "checkpoint": "artifacts/models/vision/checkpoint_last.pt",
       "tokenizer": "artifacts/models/vision/tokenizer.json",
-      "status": "not_trained",
-      "processor": "artifacts/models/vision/processor.json"
+      "status": "training_complete_not_released",
+      "processor": "artifacts/models/vision/processor.json",
+      "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/vision/checkpoint_last.pt",
+      "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/vision/training_report.json",
+      "training_steps": 500,
+      "checkpoint_sha256": "7ec863845917ced9cefb080c737da69719e3b2513ced0f0a3cffde0444e21a8f",
+      "dataset_sha256": "f756d5c6ce77d8b2bf9464685f0e91e8a4f7b657fa3ccfd4482053ee9066ee07",
+      "tokenizer_sha256": "69a838f55b2f824f467b1260a59f1231fb00c08da747a5bc0e7dbd0890d8ffa8"
     },
     "image": {
       "architecture": "aethrion.image_model:AETHRIONImageGenerator",
@@ -60,8 +77,14 @@
       },
       "checkpoint": "artifacts/models/image/checkpoint_last.pt",
       "tokenizer": "artifacts/models/image/tokenizer.json",
-      "status": "not_trained",
-      "processor": "artifacts/models/image/processor.json"
+      "status": "training_complete_not_released",
+      "processor": "artifacts/models/image/processor.json",
+      "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/image/checkpoint_last.pt",
+      "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/image/training_report.json",
+      "training_steps": 2500,
+      "checkpoint_sha256": "113673da8ecd93ca38e25d2e843dd550c1074eb40696305da6a55b4f14e37d39",
+      "dataset_sha256": "cbabd4902251e18a7f4c1a9ea65dd45ad80261507b43d9fca6f221eab8ea0957",
+      "tokenizer_sha256": "69a838f55b2f824f467b1260a59f1231fb00c08da747a5bc0e7dbd0890d8ffa8"
     },
     "asr": {
       "architecture": "aethrion.asr_model:AETHRIONASR",
@@ -76,8 +99,14 @@
       },
       "checkpoint": "artifacts/models/asr/checkpoint_last.pt",
       "tokenizer": "artifacts/models/asr/tokenizer.json",
-      "status": "not_trained",
-      "processor": "artifacts/models/asr/processor.json"
+      "status": "training_complete_not_released",
+      "processor": "artifacts/models/asr/processor.json",
+      "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/asr/checkpoint_last.pt",
+      "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/asr/training_report.json",
+      "training_steps": 6000,
+      "checkpoint_sha256": "d01f90aae8b3d30e4c035f1e1793177053a7e63b415f3e4789cc94388016f50c",
+      "dataset_sha256": "f025c93102d4f2dcbe42797e778466837d8df5d41f215150fc4d97b513da947d",
+      "tokenizer_sha256": "14c988f4a5089821628ee00e0918135f0010b35b11019055df6075d550020b8a"
     },
     "tts": {
       "architecture": "aethrion.tts_model:AETHRIONTTS",
@@ -91,8 +120,14 @@
       },
       "checkpoint": "artifacts/models/tts/checkpoint_last.pt",
       "tokenizer": "artifacts/models/tts/tokenizer.json",
-      "status": "not_trained",
-      "processor": "artifacts/models/tts/processor.json"
+      "status": "training_complete_not_released",
+      "processor": "artifacts/models/tts/processor.json",
+      "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/tts/checkpoint_last.pt",
+      "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/tts/training_report.json",
+      "training_steps": 2000,
+      "checkpoint_sha256": "1aea5910198dfc3e5d88a609fe7b563e5367110fef2bde63eef24cc6c0ba4c33",
+      "dataset_sha256": "c24dd2a93e0b0181107fc3b3bcd07cb1eb62c2e688d8dcdcedcaae295b960adb",
+      "tokenizer_sha256": "f45b606e01d696c96ba7e3d352e14ff5067aac414d17f407c3887e3b589b2950"
     },
     "3d": {
       "architecture": "aethrion.model_3d:AETHRION3D",
@@ -106,8 +141,14 @@
       },
       "checkpoint": "artifacts/models/3d/checkpoint_last.pt",
       "tokenizer": "artifacts/models/3d/tokenizer.json",
-      "status": "not_trained",
-      "processor": "artifacts/models/3d/processor.json"
+      "status": "training_complete_not_released",
+      "processor": "artifacts/models/3d/processor.json",
+      "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/3d/checkpoint_last.pt",
+      "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/3d/training_report.json",
+      "training_steps": 2000,
+      "checkpoint_sha256": "d856acd772e1b7d09c5a31d9972fffb11c6df1bbdf2e205e247f2f120ae0509a",
+      "dataset_sha256": "8d5bcd480d1f88975359f66c38e409eadd2b4d66569fb92231f91efdb9e4f916",
+      "tokenizer_sha256": "10f1c6edc8c9024a24890dbdd03408147e4c8095282ca4374246523b337c5127"
     },
     "research": {
       "architecture": "aethrion.research_model:AETHRIONResearch",
@@ -121,8 +162,14 @@
       },
       "checkpoint": "artifacts/models/research/checkpoint_last.pt",
       "tokenizer": "artifacts/models/research/tokenizer.json",
-      "status": "not_trained",
-      "processor": "artifacts/models/research/processor.json"
+      "status": "training_complete_not_released",
+      "processor": "artifacts/models/research/processor.json",
+      "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/research/checkpoint_last.pt",
+      "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/research/training_report.json",
+      "training_steps": 150,
+      "checkpoint_sha256": "82aa60c2483ded3475be95bca359561ffe11cbdc0f2694b50e98e8815da4e367",
+      "dataset_sha256": "67e0a6220ad37a9dd77e82833788abf9027cbe6fdd0cfe28b73e0f3c25804871",
+      "tokenizer_sha256": "6e19ceadc7319b8482f4a27454f2c158315e3b32b76f412d50e408c53d9056b8"
     },
     "document": {
       "architecture": "aethrion.document_model:AETHRIONDocument",
@@ -137,8 +184,14 @@
       },
       "checkpoint": "artifacts/models/document/checkpoint_last.pt",
       "tokenizer": "artifacts/models/document/tokenizer.json",
-      "status": "not_trained",
-      "processor": "artifacts/models/document/processor.json"
+      "status": "training_complete_not_released",
+      "processor": "artifacts/models/document/processor.json",
+      "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/document/checkpoint_last.pt",
+      "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/document/training_report.json",
+      "training_steps": 2000,
+      "checkpoint_sha256": "c518a9953b468c1d4d15e9909c85904e97f34fad4cdb9f730481768d50a7dc5e",
+      "dataset_sha256": "3abacd4b3300e0c92530460509ec70bba87fd8fb8b01932d099baa3b40225189",
+      "tokenizer_sha256": "0ceccfdff8c8efb1c9fa3f03b29e405dcd2bd10df8fbbf411b1e846238b9c704"
     },
     "safety": {
       "architecture": "aethrion.safety_model:AETHRIONSafe",
@@ -153,8 +206,14 @@
       },
       "checkpoint": "artifacts/models/safety/checkpoint_last.pt",
       "tokenizer": "artifacts/models/safety/tokenizer.json",
-      "status": "not_trained",
-      "processor": "artifacts/models/safety/processor.json"
+      "status": "training_complete_not_released",
+      "processor": "artifacts/models/safety/processor.json",
+      "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/safety/checkpoint_last.pt",
+      "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/safety/training_report.json",
+      "training_steps": 4000,
+      "checkpoint_sha256": "270b78aad0453960be810d4863378aaf22098a09d93036ec74ab4d6b764c41cb",
+      "dataset_sha256": "fd9e2ce9fbe472f46b0a8e8dfa32ae89bc4e64cc7ad4d8855094704fcf920fba",
+      "tokenizer_sha256": "68215b3acee815d75cce1288b2da0cc17e0ab77f965c222695d4cd7d468fed4a"
     },
     "vocoder": {
       "architecture": "aethrion.tts_model:AETHRIONVocoder",
@@ -164,7 +223,12 @@
         "hop_length": 256
       },
       "checkpoint": "artifacts/models/vocoder/checkpoint_last.pt",
-      "status": "not_trained"
+      "status": "training_complete_not_released",
+      "checkpoint_uri": "hf://models/vizyon2027/aethrion-artifacts/vocoder/checkpoint_last.pt",
+      "training_report_uri": "hf://models/vizyon2027/aethrion-artifacts/vocoder/training_report.json",
+      "training_steps": 2000,
+      "checkpoint_sha256": "f52217d2625a7b0346392e5188013316ac3644b574818bed29431163a54d3206",
+      "dataset_sha256": "d5bd32611d99498b9b304914ad603e37119d65d4d189ac4b4318994dc3785080"
     }
   }
 }

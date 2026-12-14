@@ -6,7 +6,7 @@
     "Mail Agent için CHAT ve SAFETY (SAFE) release edilmiş olmalıdır; free pakette posta kutusu 0'dır.",
     "Bu depoda ödeme kodu yoktur; ücretli paketler merkezi AETHRION ödeme katmanından gelecektir (price: null, fiyatlar sağlayıcıda).",
     "-1 = sınırsız. Sınırlar sunucu tarafında uygulanmalıdır.",
-    "price_label ve highlights yalnızca GÖSTERİMDİR; gerçek fiyat ödeme sağlayıcısındadır. Fiyat belli olunca price_label güncellenir."
+    "price_try: aylık TL tutar; satış ancak enforcement.accounts ve enforced_limits doldurulunca açılır (şu an kapalı)."
   ],
   "plans": [
     {
@@ -57,13 +57,14 @@
         "tts",
         "vocoder"
       ],
-      "price_label": "Fiyat yakında",
+      "price_label": "₺199 / ay",
       "highlights": [
         "Günde 300 mesaj, 1 posta kutusu (Mail Agent)",
         "Kod, araştırma, görsel analiz, ses",
         "CONNECT entegrasyonları"
       ],
-      "popular": true
+      "popular": true,
+      "price_try": 199
     },
     {
       "id": "team",
@@ -90,13 +91,19 @@
         "3d",
         "document"
       ],
-      "price_label": "Fiyat yakında",
+      "price_label": "₺599 / ay",
       "highlights": [
         "Tüm yerel modeller (yayınlandıkça)",
         "10 posta kutusu, 20 entegrasyon",
         "Sınırsız belge sayfası"
       ],
-      "popular": false
+      "popular": false,
+      "price_try": 599
     }
-  ]
+  ],
+  "enforcement": {
+    "accounts": false,
+    "enforced_limits": [],
+    "note": "Space'te kullanıcı hesabı ve sunucu tarafı kota uygulaması yok; bu yüzden hiçbir paket satılamaz. Hesap + kota uygulanıp test edildiğinde enforced_limits doldurulur ve satış kapısı açılır."
+  }
 }

@@ -36,14 +36,14 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - name: Install CPU-only PyTorch and complete test dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple "torch>=2.2"
-          python -m pip install "numpy>=1.24" "Pillow>=10" "fastapi>=0.110" "starlette>=0.46,<1.0" "cryptography>=42,<46" "httpx>=0.27" "uvicorn[standard]>=0.27" "pypdf>=5.0" "python-multipart>=0.0.9" "python-docx>=1.1" "lxml>=5.0,<6.2" "reportlab>=4.0" "gradio==5.49.1" "spaces==0.52.1" "huggingface-hub>=0.30,<1.0" "datasets>=3.0" pytest
+          python -m pip install "numpy>=1.24" "Pillow>=10" "fastapi>=0.110" "starlette>=0.46,<1.0" "cryptography>=42,<46" "httpx>=0.27" "uvicorn[standard]>=0.27" "pypdf>=5.0" "python-multipart>=0.0.9" "python-docx>=1.1" "lxml>=5.0,<6.2" "reportlab>=4.0" "gradio[oauth]==5.49.1" "spaces==0.53.0" "huggingface-hub>=0.30,<1.0" "datasets>=3.0" pytest
           python -m pip install -e . --no-deps
           python -m pip check
       - name: Verify CI uses CPU-only PyTorch
@@ -68,8 +68,8 @@ jobs:
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: python -m pip install --upgrade "huggingface-hub>=0.30,<1.0"
       - name: Stage the complete Space project
@@ -81,6 +81,7 @@ jobs:
           cp models/manifest.example.json hf_space/models/manifest.example.json
           cp models/manifest.json hf_space/models/manifest.json
           rm -f hf_space/docs/OWNER_DATA_REVIEW_AUTHORIZATION_2026-11-17.md
+          rm -f hf_space/docs/OWNER_DATA_REVIEW_AUTHORIZATION_2026-12-11.md
           cp README.md hf_space/docs/REPOSITORY_README.md
       - run: python ci/verify_hf_deploy.py
       - run: python ci/provision_space_training.py
@@ -93,8 +94,8 @@ jobs:
       AETHRION_SPACE_USERNAME: ${{ secrets.AETHRION_SPACE_USERNAME }}
       AETHRION_SPACE_PASSWORD: ${{ secrets.AETHRION_SPACE_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: python -m pip install --upgrade "huggingface-hub>=0.30,<1.0" gradio_client
       - name: Complete training (never a release)
@@ -114,8 +115,8 @@ jobs:
       MODELS: ${{ github.event.inputs.models }}
       FRESH: ${{ github.event.inputs.fresh }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - name: Install CPU-only PyTorch and minimal training dependencies
         run: |
@@ -152,8 +153,8 @@ jobs:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       AETHRION_BASE_AUDIT_HMAC_KEY: ${{ secrets.AETHRION_BASE_AUDIT_HMAC_KEY }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: bash scripts/install_cpu_training_deps.sh full
       - name: CHAT instruction tuning from the verified BASE checkpoint (never a release)
@@ -164,12 +165,12 @@ jobs:
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: bash scripts/install_cpu_training_deps.sh full
       - run: python ci/audit_and_evaluate.py --output aethrion-specialist-evaluation.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: aethrion-specialist-evaluation, path: aethrion-specialist-evaluation.json}
   samples:
@@ -178,11 +179,11 @@ jobs:
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: bash scripts/install_cpu_training_deps.sh full
       - run: python ci/generate_samples.py --out samples
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: aethrion-review-samples, path: samples}

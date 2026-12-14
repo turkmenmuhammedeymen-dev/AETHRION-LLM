@@ -44,6 +44,7 @@ class ConnectOAuthTests(unittest.TestCase):
             "AETHRION_MICROSOFT_CLIENT_ID": "ms-client",
             "AETHRION_MICROSOFT_CLIENT_SECRET": "ms-secret",
             "AETHRION_MICROSOFT_OUTLOOK_REDIRECT_URI": "https://aethrion.example/connect/oauth/callback/outlook",
+            "AETHRION_MICROSOFT_OUTLOOK_CALENDAR_REDIRECT_URI": "https://aethrion.example/connect/oauth/callback/outlook_calendar",
         }
 
     def tearDown(self):
@@ -92,6 +93,13 @@ class ConnectOAuthTests(unittest.TestCase):
         self.assertEqual(calendar_query["redirect_uri"][0], self.env["AETHRION_GOOGLE_CALENDAR_REDIRECT_URI"])
         self.assertEqual(drive_query["redirect_uri"][0], self.env["AETHRION_GOOGLE_DRIVE_REDIRECT_URI"])
 
+
+    def test_outlook_calendar_uses_its_own_callback_and_calendar_scope(self):
+        manager = OAuthManager(self.store, environ=self.env)
+        _, _, query = self.start_flow(manager, "outlook_calendar")
+        self.assertEqual(query["redirect_uri"][0], self.env["AETHRION_MICROSOFT_OUTLOOK_CALENDAR_REDIRECT_URI"])
+        self.assertIn("Calendars.ReadWrite", query["scope"][0])
+        self.assertNotIn("Mail", query["scope"][0])
 
     def test_public_browser_callback_completes_for_state_bound_user(self):
         client = FakeHttpClient(self.token_payload())

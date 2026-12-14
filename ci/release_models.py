@@ -18,6 +18,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -36,6 +37,43 @@ PROCESSORS = {
     "safety": {"decisions": ["ALLOW", "REVIEW", "BLOCK"]},
     "vision": {"image_value_range": [-1.0, 1.0], "task": "image-text retrieval"},
 }
+
+
+def validate_independent_safety_review(review: object, *, owner: str, model: str) -> dict[str, str]:
+    """Validate a declared independent review record; this cannot authenticate the reviewer."""
+    if not isinstance(review, dict):
+        raise ValueError("independent_safety_review record is required")
+    if review.get("safety_reviewed") is not True or review.get("model_id") != model:
+        raise ValueError("independent safety review must explicitly cover this model")
+    reviewer = review.get("reviewer")
+    role = review.get("reviewer_role")
+    reviewed_at = review.get("reviewed_at")
+    evidence_uri = review.get("evidence_uri")
+    if not isinstance(reviewer, str) or not reviewer.strip():
+        raise ValueError("independent safety reviewer identity is required")
+    if reviewer.strip().casefold() == owner.strip().casefold():
+        raise ValueError("the project owner cannot serve as the independent safety reviewer")
+    if not isinstance(role, str) or "independent" not in role.casefold() or "human" not in role.casefold():
+        raise ValueError("reviewer_role must attest to an independent human reviewer")
+    if not isinstance(reviewed_at, str) or not reviewed_at.strip():
+        raise ValueError("independent safety review timestamp is required")
+    try:
+        timestamp = datetime.datetime.fromisoformat(reviewed_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("independent safety review timestamp must be ISO-8601") from exc
+    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+        raise ValueError("independent safety review timestamp must include a timezone")
+    if not isinstance(evidence_uri, str) or not evidence_uri.strip():
+        raise ValueError("independent safety review evidence URI is required")
+    evidence = urlsplit(evidence_uri.strip())
+    if evidence.scheme != "https" or not evidence.hostname or evidence.username or evidence.password:
+        raise ValueError("independent safety review evidence must be an HTTPS URL without credentials")
+    return {
+        "reviewer": reviewer.strip(),
+        "reviewer_role": role.strip(),
+        "reviewed_at": timestamp.isoformat(),
+        "evidence_uri": evidence_uri.strip(),
+    }
 
 
 def _sha(path: Path) -> str:
@@ -100,8 +138,18 @@ def release(decisions: dict, *, api, stage: Path, manifest_path: Path, now: str 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     outcome: dict[str, str] = {}
     for model, choice in sorted((decisions.get("models") or {}).items()):
+        if not isinstance(choice, dict):
+            outcome[model] = "NOT released: model decision must be an object"
+            continue
         if choice.get("karar") != "yayin":
             outcome[model] = "owner decision: not released"
+            continue
+        try:
+            safety_review = validate_independent_safety_review(
+                choice.get("independent_safety_review"), owner=owner, model=model
+            )
+        except ValueError as exc:
+            outcome[model] = f"NOT released: {exc}"
             continue
         if model not in MEASURED:
             outcome[model] = "NOT released: required benchmarks are not measured by the evaluator yet"
@@ -129,12 +177,21 @@ def release(decisions: dict, *, api, stage: Path, manifest_path: Path, now: str 
             (out / extra).unlink(missing_ok=True)
         evidence = _write(out / "owner_release_evidence.txt",
                           f"Owner release decision for {model}\nOwner: {owner}\nDate: {now}\n"
+                          f"Independent safety reviewer: {safety_review['reviewer']}\n"
+                          f"Reviewer role: {safety_review['reviewer_role']}\n"
+                          f"Review timestamp: {safety_review['reviewed_at']}\n"
+                          f"Review evidence: {safety_review['evidence_uri']}\n"
                           + "".join(f"{n}={b['value']} threshold={b['threshold']}\n" for n, b in benchmarks.items()))
         checkpoint_sha = _sha(out / "checkpoint_last.pt")
         report = _write(out / "evaluation_report.json", json.dumps({
             "model_id": model, "dataset_sha256": training["dataset_sha256"], "checkpoint_sha256": checkpoint_sha,
             "status": "approved_for_release", "quality_gate_passed": True, "safety_gate_passed": True,
-            "human_reviewed": True, "reviewer": owner, "reviewed_at": now,
+            "human_reviewed": True, "reviewer": safety_review["reviewer"],
+            "reviewer_role": safety_review["reviewer_role"],
+            "reviewed_at": safety_review["reviewed_at"],
+            "independent_safety_review_attested": True,
+            "safety_review_evidence_uri": safety_review["evidence_uri"],
+            "owner_release_decision": {"owner": owner, "decided_at": now},
             "approval_evidence_path": str(rel / "owner_release_evidence.txt"),
             "approval_evidence_sha256": _sha(evidence), "benchmarks": benchmarks, "evaluation": evaluation,
         }, ensure_ascii=False, indent=2) + "\n")
@@ -152,6 +209,8 @@ def release(decisions: dict, *, api, stage: Path, manifest_path: Path, now: str 
             "processor": str(rel / "processor.json"), "processor_sha256": _sha(processor),
             "dataset_sha256": training["dataset_sha256"],
             "release_approval": True, "quality_gate_passed": True, "safety_gate_passed": True,
+            "independent_safety_review_attested": True,
+            "safety_reviewer": safety_review["reviewer"],
         })
         if approval.get("tokenizer_path"):
             entry["tokenizer"] = str(Path(approval["tokenizer_path"]).resolve().relative_to(ROOT))
@@ -178,6 +237,13 @@ def main() -> int:
     ap.add_argument("--stage", default="release_stage")
     ap.add_argument("--upload", action="store_true", help="upload released files and manifest to the Space")
     a = ap.parse_args()
+    decisions_path = Path(a.decisions)
+    if not decisions_path.is_file():
+        print(
+            f"Release decisions file not found: {decisions_path}. Copy release/decisions.example.json only after real independent safety reviews and owner decisions are complete.",
+            file=sys.stderr,
+        )
+        return 2
     token = os.environ.get("HF_TOKEN")
     if not token:
         print("HF_TOKEN is required.", file=sys.stderr)
@@ -185,7 +251,7 @@ def main() -> int:
     from huggingface_hub import HfApi
     api = HfApi(token=token)
     os.environ.setdefault("AETHRION_ARTIFACT_REPO", f"{api.whoami()['name']}/aethrion-artifacts")
-    decisions = json.loads(Path(a.decisions).read_text(encoding="utf-8"))
+    decisions = json.loads(decisions_path.read_text(encoding="utf-8"))
     manifest_path = ROOT / "models" / "manifest.json"
     outcome = release(decisions, api=api, stage=Path(a.stage).resolve(), manifest_path=manifest_path)
     for model, text in outcome.items():
