@@ -45,6 +45,7 @@ _ALLOWED_ENTRY_KEYS = frozenset({
     "dataset_sha256", "release_approval", "quality_gate_passed", "safety_gate_passed",
     "model_card", "model_card_sha256", "status",
     "checkpoint_uri", "training_report_uri", "training_steps",
+    "independent_safety_review_attested", "safety_reviewer",
 })
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 

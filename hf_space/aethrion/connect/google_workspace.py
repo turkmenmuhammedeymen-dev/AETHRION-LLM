@@ -370,3 +370,86 @@ class MicrosoftGraphAdapter:
             "body": {"contentType": "Text", "content": body},
             "toRecipients": [{"emailAddress": {"address": recipient}}],
         }
+
+
+class MicrosoftCalendarAdapter:
+    """Outlook Calendar events through the official Microsoft Graph API."""
+
+    provider_id = "outlook_calendar"
+    _ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:\d{2})?$")
+
+    def __init__(self, client: Any = None):
+        self.http = _ProviderHTTP(client)
+        self.base = "https://graph.microsoft.com/v1.0/me/events"
+
+    def execute(self, *, operation: Operation, action: str, payload: dict[str, Any],
+                credential: dict[str, Any], user_id: str) -> dict[str, Any]:
+        token = _text(credential.get("access_token"), "Microsoft access token", maximum=16_384)
+        if action == "list_events":
+            _expect(operation, Operation.READ, action)
+            params: dict[str, Any] = {
+                "$top": min(max(int(payload.get("limit", 20)), 1), 100),
+                "$orderby": "start/dateTime",
+                "$select": "id,subject,bodyPreview,start,end,location,attendees,isAllDay,webLink",
+            }
+            clauses = []
+            if "timeMin" in payload:
+                clauses.append("end/dateTime ge '" + self._iso(payload["timeMin"], "timeMin") + "'")
+            if "timeMax" in payload:
+                clauses.append("start/dateTime le '" + self._iso(payload["timeMax"], "timeMax") + "'")
+            if clauses:
+                params["$filter"] = " and ".join(clauses)
+            return self.http.request("GET", self.base, token=token, params=params)
+        if action == "create_event":
+            _expect(operation, Operation.MODIFY, action)
+            return self.http.request("POST", self.base, token=token, json_body=self._event(payload))
+        eid = quote(_identifier(payload.get("event_id"), "event_id"), safe="")
+        if action == "update_event":
+            _expect(operation, Operation.MODIFY, action)
+            return self.http.request("PATCH", self.base + f"/{eid}", token=token,
+                                     json_body=self._event(payload, partial=True))
+        if action == "delete_event":
+            _expect(operation, Operation.DELETE, action)
+            return self.http.request("DELETE", self.base + f"/{eid}", token=token)
+        raise ConnectorError(f"Unsupported Outlook Calendar action: {action}")
+
+    @classmethod
+    def _iso(cls, value: Any, name: str) -> str:
+        text = _text(value, name, maximum=40)
+        if not cls._ISO.match(text):
+            raise ConnectorError(f"{name} must be an ISO-8601 date-time.")
+        return text
+
+    @classmethod
+    def _when(cls, value: Any, name: str) -> dict[str, str]:
+        if not isinstance(value, dict) or "dateTime" not in value or set(value) - {"dateTime", "timeZone"}:
+            raise ConnectorError(f"Calendar {name} requires dateTime and optional timeZone.")
+        return {"dateTime": cls._iso(value["dateTime"], name),
+                "timeZone": _text(value.get("timeZone", "UTC"), "timeZone", maximum=64)}
+
+    @classmethod
+    def _event(cls, payload: Mapping[str, Any], *, partial: bool = False) -> dict[str, Any]:
+        allowed = {"summary", "description", "location", "start", "end", "attendees"}
+        if set(payload) - allowed - ({"event_id"} if partial else set()):
+            raise ConnectorError("Calendar event contains unsupported fields.")
+        body: dict[str, Any] = {}
+        if "summary" in payload:
+            body["subject"] = _text(payload["summary"], "summary", maximum=255)
+        if "description" in payload:
+            body["body"] = {"contentType": "Text",
+                            "content": _text(payload["description"], "description", maximum=8000, required=False)}
+        if "location" in payload:
+            body["location"] = {"displayName": _text(payload["location"], "location", maximum=500, required=False)}
+        if "start" in payload:
+            body["start"] = cls._when(payload["start"], "start")
+        if "end" in payload:
+            body["end"] = cls._when(payload["end"], "end")
+        if "attendees" in payload:
+            value = payload["attendees"]
+            if not isinstance(value, list) or len(value) > 50 or any(not isinstance(i, dict) for i in value):
+                raise ConnectorError("Invalid Calendar attendees.")
+            body["attendees"] = [{"emailAddress": {"address": _address(i.get("email"), "attendee")},
+                                  "type": "required"} for i in value]
+        if not partial and not {"subject", "start", "end"}.issubset(body):
+            raise ConnectorError("Calendar event requires summary, start and end.")
+        return body

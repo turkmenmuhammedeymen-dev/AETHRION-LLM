@@ -60,6 +60,25 @@ def _completed_for_current_data(directory: Path, config: dict, repo_root: Path, 
         return False
 
 
+def _chat_completed_for_current_data(directory: Path, config: dict, repo_root: Path) -> bool:
+    """True only if a pulled BASE/chat complete report matches the current corpus hash and max_steps."""
+    try:
+        report = json.loads((Path(directory) / "training_report.json").read_text(encoding="utf-8"))
+        if report.get("status") != "training_complete_not_released":
+            return False
+        if not isinstance(report.get("step"), int) or report["step"] + 1 != config.get("max_steps"):
+            return False
+        if not (Path(directory) / "checkpoint_last.pt").is_file():
+            return False
+        import hashlib
+        data_path = (repo_root / str(config["data_path"])).resolve()
+        data_path.relative_to(repo_root)
+        digest = hashlib.sha256(data_path.read_bytes()).hexdigest()
+        return report.get("dataset_sha256") == digest
+    except Exception:
+        return False
+
+
 def quarantine_stale_checkpoint(directory: Path, model: str) -> list[str]:
     """Move incompatible local resume state aside (never deleted) so a fresh run can start."""
     import time
@@ -174,6 +193,11 @@ def run_session(model: str, steps: int, *, root: str | Path = ".", api: Any = No
                     "progress": {"status": "base_preparation_failed", "step": None, "complete": False},
                     "note": "BASE corpus preparation failed; nothing was trained.",
                     "trainer_tail": (prep.stderr or prep.stdout or "")[-1500:]}
+    if model == "chat" and _chat_completed_for_current_data(directory, config, repo_root):
+        return {"model": model, "steps": steps, "pulled": pulled, "pushed": [], "trainer_ok": True,
+                "released": False, "progress": read_progress(directory), "already_complete": True,
+                "note": "BASE training already completed for the current corpus and config; nothing retrained.",
+                "trainer_tail": "skipped: verified complete report matches current corpus and max_steps"}
     cmd = [sys.executable, "-m", "aethrion.train_family", "--execute", "--models", model, "--session-steps", str(steps)]
     run = runner or subprocess.run
     result = run(cmd, cwd=str(repo_root), capture_output=True, text=True, timeout=timeout)

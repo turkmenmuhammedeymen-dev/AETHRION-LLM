@@ -52,6 +52,7 @@ PROVIDERS: dict[str, OAuthProvider] = {
             "https://www.googleapis.com/auth/gmail.readonly",
             "https://www.googleapis.com/auth/gmail.compose",
             "https://www.googleapis.com/auth/gmail.send",
+            "https://www.googleapis.com/auth/gmail.modify",
         ),
         "google",
     ),
@@ -74,6 +75,13 @@ PROVIDERS: dict[str, OAuthProvider] = {
         "AETHRION_MICROSOFT_CLIENT_ID", "AETHRION_MICROSOFT_CLIENT_SECRET",
         "AETHRION_MICROSOFT_OUTLOOK_REDIRECT_URI",
         ("offline_access", "User.Read", "Mail.ReadWrite", "Mail.Send"),
+        "microsoft",
+    ),
+    "outlook_calendar": OAuthProvider(
+        "outlook_calendar", MICROSOFT_AUTH, MICROSOFT_TOKEN,
+        "AETHRION_MICROSOFT_CLIENT_ID", "AETHRION_MICROSOFT_CLIENT_SECRET",
+        "AETHRION_MICROSOFT_OUTLOOK_CALENDAR_REDIRECT_URI",
+        ("offline_access", "User.Read", "Calendars.ReadWrite"),
         "microsoft",
     ),
 }
@@ -354,6 +362,6 @@ class OAuthManager:
             "provider_consent_revoked": remote_revoked,
             "provider_consent_note": (
                 "If Microsoft consent remains, remove it in the Microsoft account's app permissions."
-                if provider_id == "outlook" else None
+                if provider_id in {"outlook", "outlook_calendar"} else None
             ),
         }
