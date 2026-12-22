@@ -1,0 +1,250 @@
+{
+  "format": "aethrion-open-license-source-register-v1",
+  "recorded_at": "2026-12-22",
+  "authorization": "docs/OWNER_DATA_REVIEW_AUTHORIZATION_2026-12-11.md",
+  "status": "Metadata review only. Nothing here has been downloaded, prepared or trained on. Licenses are the ones declared on each dataset's Hugging Face card as read on 2026-12-22; this is not a legal opinion or license clearance.",
+  "before_use": [
+    "pin an exact dataset revision and record the content SHA-256",
+    "dedupe, privacy-filter and split source-disjoint with measured results (see scripts/fetch_open_corpus.py)",
+    "ship an attribution file and state share-alike obligations in the model card",
+    "record human_review_performed honestly; never claim a review that did not happen"
+  ],
+  "not_covered": {
+    "asr": "speech data needs speaker consent and stays on the first-party pathway",
+    "tts": "same as asr",
+    "vocoder": "same as asr",
+    "safe": "requires independent human safety review",
+    "3d": "no allowlisted 3D corpus was found; Objaverse is ODC-By with mixed per-object licenses"
+  },
+  "accepted_candidates": [
+    {
+      "id": "wikimedia-wikipedia-tr",
+      "repo_id": "wikimedia/wikipedia",
+      "config": "20231101.tr",
+      "model_ids": [
+        "base",
+        "chat",
+        "research"
+      ],
+      "declared_license": "CC-BY-SA-3.0",
+      "license_notes": "Dual-licensed CC-BY-SA-3.0 / GFDL; the CC-BY-SA-3.0 grant is used. Already fetched by scripts/fetch_open_corpus.py.",
+      "content": "Turkish encyclopedic text",
+      "status": "in-use",
+      "downloaded": false,
+      "training_allowed": false
+    },
+    {
+      "id": "wikimedia-wikisource-tr",
+      "repo_id": "wikimedia/wikisource",
+      "config": "tr config",
+      "model_ids": [
+        "base",
+        "research"
+      ],
+      "declared_license": "CC-BY-SA-3.0",
+      "license_notes": "Dual-licensed CC-BY-SA-3.0 / GFDL. Wikisource hosts public-domain texts, but the dataset's declared license is what is used here; verify the tr config exists at the pinned revision.",
+      "content": "Turkish literary and historical texts",
+      "status": "candidate",
+      "downloaded": false,
+      "training_allowed": false
+    },
+    {
+      "id": "salesforce-wikitext",
+      "repo_id": "Salesforce/wikitext",
+      "config": "wikitext-103-raw-v1",
+      "model_ids": [
+        "base",
+        "research"
+      ],
+      "declared_license": "CC-BY-SA-3.0",
+      "license_notes": "English Wikipedia good/featured articles; share-alike applies and must be stated in the model card.",
+      "content": "English long-form text",
+      "status": "candidate",
+      "downloaded": false,
+      "training_allowed": false
+    },
+    {
+      "id": "openassistant-oasst2",
+      "repo_id": "OpenAssistant/oasst2",
+      "config": "default (filter lang=tr,en)",
+      "model_ids": [
+        "chat"
+      ],
+      "declared_license": "Apache-2.0",
+      "license_notes": "Human-written multilingual conversation trees including Turkish; contains user-contributed text, so the PII/privacy filter must run and rank/label quality filters apply.",
+      "content": "Instruction/chat",
+      "status": "candidate",
+      "downloaded": false,
+      "training_allowed": false
+    },
+    {
+      "id": "databricks-dolly-15k",
+      "repo_id": "databricks/databricks-dolly-15k",
+      "config": "default",
+      "model_ids": [
+        "chat"
+      ],
+      "declared_license": "CC-BY-SA-3.0",
+      "license_notes": "Employee-written English instructions; share-alike applies.",
+      "content": "English instruction following",
+      "status": "candidate",
+      "downloaded": false,
+      "training_allowed": false
+    },
+    {
+      "id": "openai-gsm8k",
+      "repo_id": "openai/gsm8k",
+      "config": "main",
+      "model_ids": [
+        "chat",
+        "research"
+      ],
+      "declared_license": "MIT",
+      "license_notes": "Grade-school math word problems with worked solutions; also useful as a held-out evaluation set, in which case it must never be trained on.",
+      "content": "Math reasoning",
+      "status": "candidate",
+      "downloaded": false,
+      "training_allowed": false
+    },
+    {
+      "id": "eleutherai-hendrycks-math",
+      "repo_id": "EleutherAI/hendrycks_math",
+      "config": "all configs",
+      "model_ids": [
+        "chat",
+        "research"
+      ],
+      "declared_license": "MIT",
+      "license_notes": "Competition mathematics problems with step-by-step solutions; keep the test split for evaluation only.",
+      "content": "Math reasoning",
+      "status": "candidate",
+      "downloaded": false,
+      "training_allowed": false
+    },
+    {
+      "id": "sahil2801-codealpaca-20k",
+      "repo_id": "sahil2801/CodeAlpaca-20k",
+      "config": "default",
+      "model_ids": [
+        "code"
+      ],
+      "declared_license": "CC-BY-4.0",
+      "license_notes": "Instruction/response code pairs generated with an LLM; synthetic provenance must be recorded in the model card.",
+      "content": "Code instruction",
+      "status": "candidate",
+      "downloaded": false,
+      "training_allowed": false
+    },
+    {
+      "id": "nvidia-opencodereasoning",
+      "repo_id": "nvidia/OpenCodeReasoning",
+      "config": "split_0 / split_1",
+      "model_ids": [
+        "code"
+      ],
+      "declared_license": "CC-BY-4.0",
+      "license_notes": "Synthetic reasoning traces for competitive-programming problems; problem statements come from third-party sites, so check the card's provenance notes before use.",
+      "content": "Code reasoning",
+      "status": "candidate-needs-provenance-check",
+      "downloaded": false,
+      "training_allowed": false
+    },
+    {
+      "id": "rajpurkar-squad-v2",
+      "repo_id": "rajpurkar/squad_v2",
+      "config": "squad_v2",
+      "model_ids": [
+        "research",
+        "document"
+      ],
+      "declared_license": "CC-BY-SA-4.0",
+      "license_notes": "Reading-comprehension questions over Wikipedia passages; share-alike applies. English only.",
+      "content": "Extractive QA",
+      "status": "candidate",
+      "downloaded": false,
+      "training_allowed": false
+    },
+    {
+      "id": "zalando-fashion-mnist",
+      "repo_id": "zalando-datasets/fashion_mnist",
+      "config": "fashion_mnist",
+      "model_ids": [
+        "vision",
+        "image"
+      ],
+      "declared_license": "MIT",
+      "license_notes": "28x28 greyscale clothing images, 70,000 examples. Small-scale smoke/benchmark use only, not a general vision corpus.",
+      "content": "Image classification",
+      "status": "candidate-benchmark-only",
+      "downloaded": false,
+      "training_allowed": false
+    },
+    {
+      "id": "huggingfacetb-cosmopedia",
+      "repo_id": "HuggingFaceTB/cosmopedia",
+      "config": "selected configs",
+      "model_ids": [
+        "base",
+        "chat"
+      ],
+      "declared_license": "Apache-2.0",
+      "license_notes": "Synthetic textbook-style text generated by Mixtral; record the generator model and its terms in the model card and do not treat it as human-authored data.",
+      "content": "Synthetic English text",
+      "status": "candidate-needs-provenance-check",
+      "downloaded": false,
+      "training_allowed": false
+    }
+  ],
+  "rejected": [
+    {
+      "id": "huggingfacem4-coco",
+      "repo_id": "HuggingFaceM4/COCO",
+      "reason": "Card says CC-BY-4.0 but that covers annotations; images come from Flickr under mixed per-image licenses, including non-commercial and no-derivatives."
+    },
+    {
+      "id": "ranjaykrishna-visual-genome",
+      "repo_id": "ranjaykrishna/visual_genome",
+      "reason": "Annotations are CC-BY-4.0 but the images are reused from COCO/YFCC100M under mixed per-image licenses."
+    },
+    {
+      "id": "allenai-objaverse",
+      "repo_id": "allenai/objaverse",
+      "reason": "Declared license is ODC-By, which is not on the allowlist; individual objects carry their own mixed CC licenses."
+    },
+    {
+      "id": "pierreguillou-doclaynet-small",
+      "repo_id": "pierreguillou/DocLayNet-small",
+      "reason": "Declared license is 'other' (CDLA-Permissive family), which is not on the allowlist."
+    },
+    {
+      "id": "tflai-turkish-alpaca",
+      "repo_id": "TFLai/Turkish-Alpaca",
+      "reason": "Card says Apache-2.0, but it is a translation of Stanford Alpaca, whose upstream data is CC-BY-NC-4.0 and generated with OpenAI terms; the declared license does not clear the upstream restriction."
+    },
+    {
+      "id": "iamtarun-python-code-instructions-18k",
+      "repo_id": "iamtarun/python_code_instructions_18k_alpaca",
+      "reason": "Dataset card declares no license, so it cannot be treated as allowlisted."
+    },
+    {
+      "id": "nielsr-funsd",
+      "repo_id": "nielsr/funsd",
+      "reason": "Dataset card declares no license metadata."
+    },
+    {
+      "id": "huggan-flowers-102-categories",
+      "repo_id": "huggan/flowers-102-categories",
+      "reason": "Dataset card declares no license metadata."
+    },
+    {
+      "id": "allenai-c4",
+      "repo_id": "allenai/c4",
+      "reason": "ODC-By, not on the allowlist."
+    },
+    {
+      "id": "huggingfacefw-fineweb-2",
+      "repo_id": "HuggingFaceFW/fineweb-2",
+      "reason": "ODC-By and unreviewed per-page web content; not on the allowlist."
+    }
+  ]
+}
